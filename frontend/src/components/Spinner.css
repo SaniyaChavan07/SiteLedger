@@ -1,0 +1,5 @@
+.spinner {
+  animation: sl-spin 0.8s linear infinite;
+  display: inline-block;
+  vertical-align: middle;
+}

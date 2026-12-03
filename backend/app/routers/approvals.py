@@ -1,0 +1,335 @@
+"""
+Expense submission and admin approval workflow.
+
+Workflow:
+  DRAFT / RETURNED  →  submit  →  SUBMITTED
+  SUBMITTED         →  approve →  APPROVED   (optional initial payment)
+  SUBMITTED         →  return  →  RETURNED   (reason required)
+  SUBMITTED         →  reject  →  REJECTED   (reason required)
+
+All approval decisions and approval-event insertions happen in a single
+database transaction.  Optional initial payment is also created in the
+same transaction.
+"""
+
+import uuid
+from datetime import date, datetime, timezone
+from decimal import Decimal
+from pathlib import Path
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
+from sqlalchemy.orm import Session
+
+from app.core.config import settings
+from app.db.session import get_db
+from app.dependencies import AdminUser, CurrentUser
+from app.models import (
+    Attachment,
+    Expense,
+    ExpenseApprovalEvent,
+    Payment,
+    SiteAssignment,
+    UserRole,
+    ApprovalStatus,
+    ApprovalDecision,
+    PaymentMode,
+)
+from app.schemas.expenses import (
+    AdminExpenseOut,
+    ApprovalEventOut,
+    ApproveRequest,
+    OperatorExpenseOut,
+    PaymentOut,
+    RejectRequest,
+    ReturnRequest,
+)
+from app.services.financial import derive_payment_status, get_outstanding, get_total_paid
+
+router = APIRouter(prefix="/api/v1/expenses", tags=["Approvals"])
+
+UPLOAD_DIR = Path(__file__).resolve().parents[2] / "uploads"
+UPLOAD_DIR.mkdir(exist_ok=True)
+MAX_FILE_BYTES = 5 * 1024 * 1024
+ALLOWED_EXT = {".pdf", ".jpg", ".jpeg", ".png"}
+ALLOWED_MIME = {"application/pdf", "image/jpeg", "image/png"}
+
+
+def _get_expense_or_404(db: Session, expense_id: int) -> Expense:
+    expense = db.get(Expense, expense_id)
+    if expense is None:
+        raise HTTPException(status_code=404, detail="Expense not found")
+    return expense
+
+
+def _serialize_for_admin(expense: Expense, db: Session) -> AdminExpenseOut:
+    total_paid = get_total_paid(db, expense.id)
+    outstanding = get_outstanding(db, expense.id, expense.total_amount)
+    payment_status = derive_payment_status(total_paid, expense.total_amount)
+    data = AdminExpenseOut.model_validate(expense)
+    data.total_paid = total_paid
+    data.outstanding = outstanding
+    data.payment_status = payment_status
+    return data
+
+
+# ── A. Expense submission ─────────────────────────────────────────────────────
+
+@router.post("/{expense_id}/submit", response_model=OperatorExpenseOut)
+def submit_expense(
+    expense_id: int,
+    current_user: CurrentUser,
+    db: Annotated[Session, Depends(get_db)],
+):
+    """
+    Only the expense creator can submit.
+    Allowed from DRAFT or RETURNED status only.
+    Validates at least one line item exists.
+    Records a SUBMITTED approval event.
+    """
+    expense = _get_expense_or_404(db, expense_id)
+
+    # Only the creator can submit
+    if expense.created_by != current_user.id:
+        raise HTTPException(status_code=403, detail="Only the expense creator can submit")
+
+    # Operators must still have an active assignment
+    if current_user.role == UserRole.SITE_OPERATOR:
+        assignment = (
+            db.query(SiteAssignment)
+            .filter(
+                SiteAssignment.site_id == expense.site_id,
+                SiteAssignment.operator_id == current_user.id,
+                SiteAssignment.is_active.is_(True),
+            )
+            .first()
+        )
+        if assignment is None:
+            raise HTTPException(status_code=403, detail="Not assigned to this site")
+
+    # Only DRAFT or RETURNED can be submitted
+    if expense.approval_status not in (ApprovalStatus.DRAFT, ApprovalStatus.RETURNED):
+        raise HTTPException(
+            status_code=400,
+            detail=f"Cannot submit an expense with status {expense.approval_status.value}",
+        )
+
+    # Must have at least one line item
+    if not expense.items:
+        raise HTTPException(status_code=400, detail="Expense must have at least one line item")
+
+    expense.approval_status = ApprovalStatus.SUBMITTED
+    expense.submitted_at = datetime.now(timezone.utc)
+    db.commit()
+    db.refresh(expense)
+    return OperatorExpenseOut.model_validate(expense)
+
+
+# ── B. Admin pending approval queue ──────────────────────────────────────────
+
+@router.get("/pending", response_model=list[AdminExpenseOut])
+def list_pending_expenses(
+    admin: AdminUser,
+    db: Annotated[Session, Depends(get_db)],
+    skip: int = 0,
+    limit: int = 50,
+):
+    """Return all SUBMITTED expenses for admin review."""
+    expenses = (
+        db.query(Expense)
+        .filter(Expense.approval_status == ApprovalStatus.SUBMITTED)
+        .order_by(Expense.submitted_at)
+        .offset(skip)
+        .limit(limit)
+        .all()
+    )
+    return [_serialize_for_admin(e, db) for e in expenses]
+
+
+# ── C. Approval decisions ─────────────────────────────────────────────────────
+
+@router.post("/{expense_id}/approve", response_model=AdminExpenseOut)
+def approve_expense(
+    expense_id: int,
+    payload: ApproveRequest,
+    admin: AdminUser,
+    db: Annotated[Session, Depends(get_db)],
+):
+    """
+    Approve a SUBMITTED expense.
+    Optionally record an initial payment in the same transaction.
+    """
+    expense = _get_expense_or_404(db, expense_id)
+
+    if expense.approval_status != ApprovalStatus.SUBMITTED:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Cannot approve an expense with status {expense.approval_status.value}",
+        )
+
+    payment_record: Payment | None = None
+
+    # Optional initial payment
+    if payload.initial_payment is not None:
+        ip = payload.initial_payment
+        if ip.amount > expense.total_amount:
+            raise HTTPException(
+                status_code=400,
+                detail="Initial payment cannot exceed the expense total",
+            )
+        payment_date = ip.payment_date or date.today()
+        payment_record = Payment(
+            expense_id=expense.id,
+            recorded_by=admin.id,
+            amount=ip.amount,
+            payment_date=payment_date,
+            payment_mode=PaymentMode(ip.payment_method),
+            reference_number=ip.reference_number,
+            remarks=ip.notes,
+        )
+        db.add(payment_record)
+        db.flush()  # get payment_record.id
+
+    # Approval event — records payment_mode/amount if initial payment was made
+    event = ExpenseApprovalEvent(
+        expense_id=expense.id,
+        admin_id=admin.id,
+        decision=ApprovalDecision.APPROVED,
+        reason=None,
+        payment_mode=PaymentMode(payload.initial_payment.payment_method) if payload.initial_payment else None,
+        payment_amount=payload.initial_payment.amount if payload.initial_payment else None,
+    )
+    db.add(event)
+
+    expense.approval_status = ApprovalStatus.APPROVED
+    db.commit()
+    db.refresh(expense)
+    return _serialize_for_admin(expense, db)
+
+
+@router.post("/{expense_id}/return", response_model=AdminExpenseOut)
+def return_expense(
+    expense_id: int,
+    payload: ReturnRequest,
+    admin: AdminUser,
+    db: Annotated[Session, Depends(get_db)],
+):
+    """Return a SUBMITTED expense to the operator for correction."""
+    expense = _get_expense_or_404(db, expense_id)
+
+    if expense.approval_status != ApprovalStatus.SUBMITTED:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Cannot return an expense with status {expense.approval_status.value}",
+        )
+
+    db.add(ExpenseApprovalEvent(
+        expense_id=expense.id,
+        admin_id=admin.id,
+        decision=ApprovalDecision.RETURNED,
+        reason=payload.reason,
+    ))
+    expense.approval_status = ApprovalStatus.RETURNED
+    db.commit()
+    db.refresh(expense)
+    return _serialize_for_admin(expense, db)
+
+
+@router.post("/{expense_id}/reject", response_model=AdminExpenseOut)
+def reject_expense(
+    expense_id: int,
+    payload: RejectRequest,
+    admin: AdminUser,
+    db: Annotated[Session, Depends(get_db)],
+):
+    """Permanently reject a SUBMITTED expense."""
+    expense = _get_expense_or_404(db, expense_id)
+
+    if expense.approval_status != ApprovalStatus.SUBMITTED:
+        raise HTTPException(
+            status_code=400,
+            detail=f"Cannot reject an expense with status {expense.approval_status.value}",
+        )
+
+    db.add(ExpenseApprovalEvent(
+        expense_id=expense.id,
+        admin_id=admin.id,
+        decision=ApprovalDecision.REJECTED,
+        reason=payload.reason,
+    ))
+    expense.approval_status = ApprovalStatus.REJECTED
+    db.commit()
+    db.refresh(expense)
+    return _serialize_for_admin(expense, db)
+
+
+# ── D. Approval history ───────────────────────────────────────────────────────
+
+@router.get("/{expense_id}/approval-history", response_model=list[ApprovalEventOut])
+def get_approval_history(
+    expense_id: int,
+    admin: AdminUser,
+    db: Annotated[Session, Depends(get_db)],
+):
+    """Return the full approval event log for an expense. Admin only."""
+    expense = _get_expense_or_404(db, expense_id)
+    return expense.approval_events
+
+
+# ── E. Payment proof upload during approval ───────────────────────────────────
+
+@router.post("/{expense_id}/payments/{payment_id}/proof", response_model=dict)
+async def upload_payment_proof(
+    expense_id: int,
+    payment_id: int,
+    file: UploadFile,
+    admin: AdminUser,
+    db: Annotated[Session, Depends(get_db)],
+):
+    """
+    Upload a private payment proof document and link it to a Payment record.
+    The payment must belong to the given expense.
+    """
+    expense = _get_expense_or_404(db, expense_id)
+    payment = db.get(Payment, payment_id)
+    if payment is None or payment.expense_id != expense_id:
+        raise HTTPException(status_code=404, detail="Payment not found")
+
+    original_name = file.filename or "proof"
+    ext = Path(original_name).suffix.lower()
+    if ext not in ALLOWED_EXT:
+        raise HTTPException(status_code=400, detail="File type not allowed")
+
+    content = await file.read()
+    if len(content) > MAX_FILE_BYTES:
+        raise HTTPException(status_code=400, detail="File exceeds 5 MB limit")
+    if len(content) == 0:
+        raise HTTPException(status_code=400, detail="File is empty")
+
+    mime = file.content_type or ""
+    if mime and mime not in ALLOWED_MIME:
+        raise HTTPException(status_code=400, detail="File content type not allowed")
+
+    storage_name = f"{uuid.uuid4().hex}{ext}"
+    storage_path = UPLOAD_DIR / storage_name
+    storage_path.write_bytes(content)
+
+    try:
+        attachment = Attachment(
+            expense_id=expense_id,
+            uploaded_by=admin.id,
+            payment_id=payment_id,
+            original_filename=original_name,
+            storage_filename=storage_name,
+            mime_type=mime or None,
+            file_size_bytes=len(content),
+        )
+        db.add(attachment)
+        db.commit()
+        db.refresh(attachment)
+    except Exception:
+        storage_path.unlink(missing_ok=True)
+        db.rollback()
+        raise HTTPException(status_code=500, detail="Failed to save proof attachment")
+
+    return {"attachment_id": attachment.id, "original_filename": attachment.original_filename}

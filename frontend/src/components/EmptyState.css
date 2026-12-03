@@ -1,0 +1,17 @@
+.empty-state {
+  text-align: center;
+  padding: var(--space-10) var(--space-6);
+}
+.empty-state__message {
+  font-size: var(--text-base);
+  font-weight: var(--fw-medium);
+  color: var(--color-text-secondary);
+}
+.empty-state__hint {
+  margin-top: var(--space-2);
+  font-size: var(--text-sm);
+  color: var(--color-text-muted);
+}
+.empty-state__action {
+  margin-top: var(--space-4);
+}

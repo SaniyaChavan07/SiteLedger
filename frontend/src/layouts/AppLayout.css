@@ -1,0 +1,34 @@
+.app-layout {
+  display: flex;
+  min-height: 100vh;
+}
+
+.app-layout__body {
+  flex: 1;
+  margin-left: var(--sidebar-width);
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+}
+
+.app-layout__main {
+  margin-top: var(--topbar-height);
+  padding: var(--space-8) var(--space-8);
+  flex: 1;
+}
+
+@media (max-width: 768px) {
+  .app-layout__body {
+    margin-left: 0;
+  }
+
+  .app-layout__main {
+    padding: var(--space-5) var(--space-4);
+  }
+}
+
+@media (min-width: 769px) and (max-width: 1024px) {
+  .app-layout__main {
+    padding: var(--space-6) var(--space-6);
+  }
+}

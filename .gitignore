@@ -1,0 +1,93 @@
+# ─────────────────────────────────────────────
+# Secrets — never commit real environment files
+# ─────────────────────────────────────────────
+.env
+.env.local
+.env.*.local
+
+# .env.example files must stay tracked
+!.env.example
+!**/.env.example
+
+# ─────────────────────────────────────────────
+# Python
+# ─────────────────────────────────────────────
+
+# Virtual environments
+venv/
+.venv/
+env/
+.env/
+ENV/
+
+# Byte-compiled / cache
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+.Python
+
+# Distribution / packaging
+*.egg-info/
+dist/
+build/
+*.egg
+*.whl
+MANIFEST
+
+# Test and coverage artifacts
+.pytest_cache/
+.coverage
+htmlcov/
+.tox/
+*.log
+.kiro
+Docs
+
+# mypy / type checkers
+.mypy_cache/
+.dmypy.json
+dmypy.json
+
+# ─────────────────────────────────────────────
+# Node / Frontend
+# ─────────────────────────────────────────────
+
+node_modules/
+
+# Vite / React build output
+frontend/dist/
+frontend/build/
+frontend/.vite/
+
+# TypeScript build info
+*.tsbuildinfo
+
+# ─────────────────────────────────────────────
+# Private uploaded documents
+# ─────────────────────────────────────────────
+
+# Supplier invoices and bill attachments
+siteledger-backend/uploads/*
+
+# Keep the uploads folder itself tracked
+!siteledger-backend/uploads/.gitkeep
+
+# ─────────────────────────────────────────────
+# Local database files
+# ─────────────────────────────────────────────
+
+*.db
+*.sqlite
+*.sqlite3
+
+# ─────────────────────────────────────────────
+# IDEs and editors
+# ─────────────────────────────────────────────
+
+.vscode/
+.idea/
+*.swp
+*.swo
+.DS_Store
+Thumbs.db
