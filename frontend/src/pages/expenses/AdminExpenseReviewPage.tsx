@@ -1,25 +1,28 @@
 /**
  * AdminExpenseReviewPage — Full expense review for Admin.
  *
- * Displays:
- *  - Full expense detail (site, supplier, category, operator, line items, total).
- *  - Attached invoices (download).
- *  - Approval history.
- *  - Decision actions: Approve / Return / Reject (only for SUBMITTED expenses).
+ * Shows expense detail, payment summary (for APPROVED), invoice downloads,
+ * approval history, and Approve/Return/Reject decision controls.
  *
- * Uses AdminExpenseOut which includes payment summary fields (total_paid, outstanding).
- * Approval/return/rejection reasons are displayed from the history log.
+ * The Approve dialog optionally accepts an initial payment amount and method,
+ * which the backend records atomically in the same transaction as the approval.
+ *
+ * Rules:
+ *  - Never compute financial totals — always use backend values.
+ *  - Payment summary only shown for APPROVED expenses.
+ *  - approveExpense() sends ApproveRequest with optional initial_payment.
+ *  - Duplicates are not possible: a new approval cannot be triggered twice.
  */
 
-import { useCallback, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
   Button,
-  ConfirmDialog,
   ErrorBanner,
   FormField,
   Modal,
   PageHeader,
+  PaymentBadge,
   Spinner,
   StatusBadge,
 } from '../../components';
@@ -32,11 +35,18 @@ import {
   getApprovalHistory,
   downloadAttachment,
 } from '../../api/expenseApi';
+import { listPayments } from '../../api/paymentApi';
 import { listSuppliers } from '../../api/supplierApi';
 import { listCategories } from '../../api/categoryApi';
 import { listSites } from '../../api/siteApi';
 import { listUsers } from '../../api/userApi';
-import type { AdminExpenseOut, ApprovalEventOut, AttachmentOut } from '../../types/expenses';
+import type {
+  AdminExpenseOut,
+  ApprovalEventOut,
+  AttachmentOut,
+  PaymentOut,
+  InitialPaymentIn,
+} from '../../types/expenses';
 import type { SupplierOut, CategoryOut, SiteOut, UserOut } from '../../types/models';
 import { formatINR, formatDate } from '../../types/models';
 import './ExpenseDetailPage.css';
@@ -49,18 +59,34 @@ const DECISION_LABEL: Record<string, string> = {
   SUBMITTED: 'Submitted',
 };
 
+const PAYMENT_METHODS = [
+  { value: 'CASH',          label: 'Cash' },
+  { value: 'BANK_TRANSFER', label: 'Bank Transfer' },
+  { value: 'CHEQUE',        label: 'Cheque' },
+  { value: 'UPI',           label: 'UPI' },
+  { value: 'OTHER',         label: 'Other' },
+];
+
+const METHOD_LABEL: Record<string, string> = {
+  CASH: 'Cash',
+  BANK_TRANSFER: 'Bank Transfer',
+  CHEQUE: 'Cheque',
+  UPI: 'UPI',
+  OTHER: 'Other',
+};
+
 function fileIcon(mime: string | null): string {
-  if (!mime) return '📎';
-  if (mime === 'application/pdf') return '📄';
-  if (mime.startsWith('image/')) return '🖼';
-  return '📎';
+  if (!mime) return '\u{1F4CE}';
+  if (mime === 'application/pdf') return '\u{1F4C4}';
+  if (mime.startsWith('image/')) return '\u{1F5BC}';
+  return '\u{1F4CE}';
 }
 
 function formatBytes(bytes: number | null): string {
   if (bytes == null) return '';
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  if (bytes < 1024) return bytes + ' B';
+  if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
+  return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
 }
 
 export function AdminExpenseReviewPage() {
@@ -70,6 +96,7 @@ export function AdminExpenseReviewPage() {
 
   const [expense, setExpense] = useState<AdminExpenseOut | null>(null);
   const [history, setHistory] = useState<ApprovalEventOut[]>([]);
+  const [payments, setPayments] = useState<PaymentOut[]>([]);
   const [suppliers, setSuppliers] = useState<SupplierOut[]>([]);
   const [categories, setCategories] = useState<CategoryOut[]>([]);
   const [sites, setSites] = useState<SiteOut[]>([]);
@@ -77,10 +104,18 @@ export function AdminExpenseReviewPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
-  // Decision state
+  // Approve dialog state
   const [approveOpen, setApproveOpen] = useState(false);
   const [approving, setApproving] = useState(false);
+  // Optional initial payment during approval
+  const [includeInitialPayment, setIncludeInitialPayment] = useState(false);
+  const [initAmount, setInitAmount] = useState('');
+  const [initAmountErr, setInitAmountErr] = useState('');
+  const [initMethod, setInitMethod] = useState('BANK_TRANSFER');
+  const [initRef, setInitRef] = useState('');
+  const [initNotes, setInitNotes] = useState('');
 
+  // Return/Reject modal state
   const [returnOpen, setReturnOpen] = useState(false);
   const [returnReason, setReturnReason] = useState('');
   const [returnReasonErr, setReturnReasonErr] = useState('');
@@ -115,6 +150,16 @@ export function AdminExpenseReviewPage() {
       setCategories(cats);
       setSites(sts);
       setUsers(usrs);
+      // Load payments if expense is approved
+      if ((exp as AdminExpenseOut).approval_status === 'APPROVED') {
+        try {
+          const pmts = await listPayments(expenseId);
+          setPayments(pmts);
+        } catch {
+          // Non-fatal — payment history is secondary
+          setPayments([]);
+        }
+      }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load expense');
     } finally {
@@ -125,11 +170,42 @@ export function AdminExpenseReviewPage() {
   useEffect(() => { void loadAll(); }, [expenseId]);
 
   async function handleApprove() {
+    // Validate initial payment fields if the checkbox is checked
+    if (includeInitialPayment) {
+      if (!initAmount.trim() || Number(initAmount) <= 0) {
+        setInitAmountErr('Initial payment amount must be greater than 0.');
+        return;
+      }
+      if (expense && Number(initAmount) > Number(expense.total_amount)) {
+        setInitAmountErr(
+          'Initial payment cannot exceed the expense total (' + formatINR(expense.total_amount) + ').'
+        );
+        return;
+      }
+    }
+
     setApproving(true);
     try {
-      await approveExpense(expenseId);
+      let initialPayment: InitialPaymentIn | null = null;
+      if (includeInitialPayment && initAmount.trim()) {
+        initialPayment = {
+          amount: initAmount,
+          payment_method: initMethod,
+          reference_number: initRef.trim() || null,
+          notes: initNotes.trim() || null,
+        };
+      }
+      await approveExpense(expenseId, initialPayment);
       setApproveOpen(false);
-      setSuccessMsg('Expense approved successfully.');
+      setIncludeInitialPayment(false);
+      setInitAmount('');
+      setInitRef('');
+      setInitNotes('');
+      setSuccessMsg(
+        includeInitialPayment
+          ? 'Expense approved and initial payment recorded.'
+          : 'Expense approved successfully.'
+      );
       await loadAll();
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Approval failed');
@@ -211,6 +287,8 @@ export function AdminExpenseReviewPage() {
   const creator = users.find((u) => u.id === expense.created_by);
 
   const isSubmitted = expense.approval_status === 'SUBMITTED';
+  const isApproved = expense.approval_status === 'APPROVED';
+
   const decisionColor: Record<string, string> = {
     APPROVED: 'var(--color-approved)',
     RETURNED: 'var(--color-returned)',
@@ -224,8 +302,16 @@ export function AdminExpenseReviewPage() {
         title={expense.expense_number}
         subtitle='Admin expense review'
         actions={
-          <div style={{ display: 'flex', gap: 'var(--space-3)' }}>
-            <Button variant='ghost' onClick={() => navigate(-1)}>← Back</Button>
+          <div style={{ display: 'flex', gap: 'var(--space-3)', flexWrap: 'wrap' }}>
+            <Button variant='ghost' onClick={() => navigate(-1)}>Back</Button>
+            {isApproved && (
+              <Button
+                variant='secondary'
+                onClick={() => navigate('/admin/payments/' + expenseId)}
+              >
+                Manage Payments
+              </Button>
+            )}
             {isSubmitted && (
               <>
                 <Button variant='secondary' onClick={() => { setReturnReason(''); setReturnReasonErr(''); setReturnOpen(true); }}>
@@ -234,7 +320,15 @@ export function AdminExpenseReviewPage() {
                 <Button variant='danger' onClick={() => { setRejectReason(''); setRejectReasonErr(''); setRejectOpen(true); }}>
                   Reject
                 </Button>
-                <Button onClick={() => setApproveOpen(true)}>
+                <Button onClick={() => {
+                  setIncludeInitialPayment(false);
+                  setInitAmount('');
+                  setInitAmountErr('');
+                  setInitMethod('BANK_TRANSFER');
+                  setInitRef('');
+                  setInitNotes('');
+                  setApproveOpen(true);
+                }}>
                   Approve
                 </Button>
               </>
@@ -255,13 +349,14 @@ export function AdminExpenseReviewPage() {
             fontSize: 'var(--text-sm)',
           }}
           role='status'
+          aria-live='polite'
         >
-          ✓ {successMsg}
+          {successMsg}
         </div>
       )}
 
       <div className='expense-detail'>
-        {/* ── Overview ────────────────────────────────────────────────── */}
+        {/* Overview */}
         <div className='detail-section'>
           <div className='detail-section__header'>
             <span className='detail-section__title'>Overview</span>
@@ -272,25 +367,25 @@ export function AdminExpenseReviewPage() {
               <div className='expense-detail__meta-item'>
                 <span className='expense-detail__meta-label'>Site</span>
                 <span className='expense-detail__meta-value'>
-                  {site ? `${site.site_code} — ${site.name}` : `Site #${expense.site_id}`}
+                  {site ? site.site_code + ' — ' + site.name : 'Site #' + expense.site_id}
                 </span>
               </div>
               <div className='expense-detail__meta-item'>
                 <span className='expense-detail__meta-label'>Supplier</span>
                 <span className='expense-detail__meta-value'>
-                  {supplier?.name ?? `Supplier #${expense.supplier_id}`}
+                  {supplier?.name ?? 'Supplier #' + expense.supplier_id}
                 </span>
               </div>
               <div className='expense-detail__meta-item'>
                 <span className='expense-detail__meta-label'>Category</span>
                 <span className='expense-detail__meta-value'>
-                  {category?.name ?? `Category #${expense.category_id}`}
+                  {category?.name ?? 'Category #' + expense.category_id}
                 </span>
               </div>
               <div className='expense-detail__meta-item'>
                 <span className='expense-detail__meta-label'>Created By</span>
                 <span className='expense-detail__meta-value'>
-                  {creator ? `${creator.full_name} (${creator.email})` : `User #${expense.created_by}`}
+                  {creator ? creator.full_name + ' (' + creator.email + ')' : 'User #' + expense.created_by}
                 </span>
               </div>
               <div className='expense-detail__meta-item'>
@@ -326,7 +421,7 @@ export function AdminExpenseReviewPage() {
           </div>
         </div>
 
-        {/* ── Line items ───────────────────────────────────────────────── */}
+        {/* Line Items */}
         <div className='detail-section'>
           <div className='detail-section__header'>
             <span className='detail-section__title'>Line Items</span>
@@ -379,7 +474,85 @@ export function AdminExpenseReviewPage() {
           </div>
         </div>
 
-        {/* ── Attachments ─────────────────────────────────────────────── */}
+        {/* Payment Summary — only for APPROVED expenses */}
+        {isApproved && (
+          <div className='detail-section'>
+            <div className='detail-section__header'>
+              <span className='detail-section__title'>Payment Summary</span>
+              <PaymentBadge status={expense.payment_status ?? 'NOT_PAID'} />
+            </div>
+            <div className='detail-section__body'>
+              <div className='expense-detail__meta-grid'>
+                <div className='expense-detail__meta-item'>
+                  <span className='expense-detail__meta-label'>Total Approved</span>
+                  <span className='expense-detail__meta-value' style={{ color: 'var(--color-primary)', fontWeight: 700 }}>
+                    {formatINR(expense.total_amount)}
+                  </span>
+                </div>
+                <div className='expense-detail__meta-item'>
+                  <span className='expense-detail__meta-label'>Total Paid</span>
+                  <span className='expense-detail__meta-value' style={{ color: 'var(--color-approved)' }}>
+                    {formatINR(expense.total_paid)}
+                  </span>
+                </div>
+                <div className='expense-detail__meta-item'>
+                  <span className='expense-detail__meta-label'>Outstanding</span>
+                  <span className='expense-detail__meta-value' style={{
+                    color: Number(expense.outstanding) > 0 ? 'var(--color-rejected)' : 'var(--color-text-muted)',
+                    fontWeight: Number(expense.outstanding) > 0 ? 700 : 400,
+                  }}>
+                    {formatINR(expense.outstanding)}
+                  </span>
+                </div>
+              </div>
+              {Number(expense.outstanding) > 0 && (
+                <div style={{ marginTop: 'var(--space-4)' }}>
+                  <Button
+                    size='sm'
+                    onClick={() => navigate('/admin/payments/' + expenseId)}
+                  >
+                    Record Payment
+                  </Button>
+                </div>
+              )}
+
+              {/* Recent payments summary */}
+              {payments.length > 0 && (
+                <div style={{ marginTop: 'var(--space-5)', overflowX: 'auto' }}>
+                  <p style={{ fontSize: 'var(--text-xs)', fontWeight: 600, color: 'var(--color-text-muted)', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: 'var(--space-3)' }}>
+                    Recent Payments ({payments.length})
+                  </p>
+                  <table className='history-table'>
+                    <thead>
+                      <tr>
+                        <th>Date</th>
+                        <th>Amount</th>
+                        <th>Method</th>
+                        <th>Reference</th>
+                        <th>Notes</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {payments.map((p) => (
+                        <tr key={p.id}>
+                          <td style={{ whiteSpace: 'nowrap' }}>{formatDate(p.payment_date)}</td>
+                          <td style={{ color: 'var(--color-approved)', fontWeight: 600 }}>{formatINR(p.amount)}</td>
+                          <td>{METHOD_LABEL[p.payment_mode] ?? p.payment_mode}</td>
+                          <td>
+                            <code style={{ fontSize: 'var(--text-xs)' }}>{p.reference_number ?? '—'}</code>
+                          </td>
+                          <td className='reason-cell'>{p.remarks ?? '—'}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
+          </div>
+        )}
+
+        {/* Attachments */}
         {expense.attachments.length > 0 && (
           <div className='detail-section'>
             <div className='detail-section__header'>
@@ -389,16 +562,14 @@ export function AdminExpenseReviewPage() {
             </div>
             <div className='detail-section__body'>
               {downloadError && (
-                <div
-                  style={{
-                    color: 'var(--color-rejected)',
-                    fontSize: 'var(--text-sm)',
-                    padding: 'var(--space-3)',
-                    background: 'var(--color-rejected-bg)',
-                    borderRadius: 'var(--radius-sm)',
-                    marginBottom: 'var(--space-4)',
-                  }}
-                >
+                <div style={{
+                  color: 'var(--color-rejected)',
+                  fontSize: 'var(--text-sm)',
+                  padding: 'var(--space-3)',
+                  background: 'var(--color-rejected-bg)',
+                  borderRadius: 'var(--radius-sm)',
+                  marginBottom: 'var(--space-4)',
+                }}>
                   {downloadError}
                 </div>
               )}
@@ -429,7 +600,7 @@ export function AdminExpenseReviewPage() {
           </div>
         )}
 
-        {/* ── Approval History ─────────────────────────────────────────── */}
+        {/* Approval History */}
         <div className='detail-section'>
           <div className='detail-section__header'>
             <span className='detail-section__title'>
@@ -448,7 +619,7 @@ export function AdminExpenseReviewPage() {
                     <th>Date</th>
                     <th>Admin</th>
                     <th>Decision</th>
-                    <th>Reason</th>
+                    <th>Reason / Note</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -457,19 +628,18 @@ export function AdminExpenseReviewPage() {
                     return (
                       <tr key={ev.id}>
                         <td style={{ whiteSpace: 'nowrap' }}>{formatDate(ev.created_at)}</td>
-                        <td>{admin ? admin.full_name : `Admin #${ev.admin_id}`}</td>
+                        <td>{admin ? admin.full_name : 'Admin #' + ev.admin_id}</td>
                         <td>
-                          <span
-                            style={{
-                              color: decisionColor[ev.decision] ?? 'inherit',
-                              fontWeight: 600,
-                            }}
-                          >
+                          <span style={{ color: decisionColor[ev.decision] ?? 'inherit', fontWeight: 600 }}>
                             {DECISION_LABEL[ev.decision] ?? ev.decision}
                           </span>
                         </td>
                         <td className='reason-cell'>
-                          {ev.reason ?? '—'}
+                          {ev.reason
+                            ? ev.reason
+                            : ev.payment_amount
+                              ? 'Initial payment: ' + formatINR(ev.payment_amount) + ' (' + (ev.payment_mode ?? '') + ')'
+                              : '—'}
                         </td>
                       </tr>
                     );
@@ -481,19 +651,88 @@ export function AdminExpenseReviewPage() {
         </div>
       </div>
 
-      {/* ── Approve dialog ──────────────────────────────────────────────── */}
-      <ConfirmDialog
+      {/* Approve modal — with optional initial payment */}
+      <Modal
         open={approveOpen}
         onClose={() => setApproveOpen(false)}
-        onConfirm={() => void handleApprove()}
         title='Approve Expense'
-        message={`Approve ${expense.expense_number} (${formatINR(expense.total_amount)}) for payment? This action cannot be undone.`}
-        confirmLabel='Approve'
-        confirmVariant='primary'
-        loading={approving}
-      />
+        width='520px'
+        footer={
+          <>
+            <Button variant='ghost' onClick={() => setApproveOpen(false)} disabled={approving}>
+              Cancel
+            </Button>
+            <Button onClick={() => void handleApprove()} disabled={approving}>
+              {approving ? <><Spinner size={14} /> Approving…</> : 'Approve'}
+            </Button>
+          </>
+        }
+      >
+        <p style={{ fontSize: 'var(--text-sm)', color: 'var(--color-text-secondary)', marginBottom: 'var(--space-4)' }}>
+          Approve <strong>{expense.expense_number}</strong> ({formatINR(expense.total_amount)}) for payment? This cannot be undone.
+        </p>
 
-      {/* ── Return modal ────────────────────────────────────────────────── */}
+        <label style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)', fontSize: 'var(--text-sm)', cursor: 'pointer', marginBottom: 'var(--space-5)', userSelect: 'none' }}>
+          <input
+            type='checkbox'
+            checked={includeInitialPayment}
+            onChange={(e) => {
+              setIncludeInitialPayment(e.target.checked);
+              setInitAmountErr('');
+            }}
+          />
+          Record an initial payment at the time of approval
+        </label>
+
+        {includeInitialPayment && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-4)', paddingTop: 'var(--space-2)', borderTop: '1px solid var(--color-border)' }}>
+            <FormField id='init-amount' label='Initial Payment Amount (₹)' required error={initAmountErr}>
+              <input
+                type='number'
+                className='form-input'
+                value={initAmount}
+                onChange={(e) => { setInitAmount(e.target.value); setInitAmountErr(''); }}
+                placeholder='0.00'
+                min='0.01'
+                step='0.01'
+              />
+            </FormField>
+            <FormField id='init-method' label='Payment Method' required>
+              <select
+                className='form-input form-select'
+                value={initMethod}
+                onChange={(e) => setInitMethod(e.target.value)}
+              >
+                {PAYMENT_METHODS.map((m) => (
+                  <option key={m.value} value={m.value}>{m.label}</option>
+                ))}
+              </select>
+            </FormField>
+            <FormField id='init-ref' label='Reference Number'>
+              <input
+                type='text'
+                className='form-input'
+                value={initRef}
+                onChange={(e) => setInitRef(e.target.value)}
+                placeholder='e.g. TXN-12345'
+                maxLength={150}
+              />
+            </FormField>
+            <FormField id='init-notes' label='Notes'>
+              <input
+                type='text'
+                className='form-input'
+                value={initNotes}
+                onChange={(e) => setInitNotes(e.target.value)}
+                placeholder='Optional payment note'
+                maxLength={250}
+              />
+            </FormField>
+          </div>
+        )}
+      </Modal>
+
+      {/* Return modal */}
       <Modal
         open={returnOpen}
         onClose={() => { setReturnOpen(false); setReturnReasonErr(''); }}
@@ -525,7 +764,7 @@ export function AdminExpenseReviewPage() {
         </FormField>
       </Modal>
 
-      {/* ── Reject modal ────────────────────────────────────────────────── */}
+      {/* Reject modal */}
       <Modal
         open={rejectOpen}
         onClose={() => { setRejectOpen(false); setRejectReasonErr(''); }}
@@ -543,7 +782,7 @@ export function AdminExpenseReviewPage() {
         }
       >
         <p style={{ fontSize: 'var(--text-sm)', color: 'var(--color-text-secondary)', marginBottom: 'var(--space-4)' }}>
-          Rejecting is permanent. The operator will not be able to edit or resubmit this expense.
+          Rejecting is permanent. The operator cannot edit or resubmit this expense.
         </p>
         <FormField id='reject-reason' label='Rejection Reason' required error={rejectReasonErr}>
           <textarea

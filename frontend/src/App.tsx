@@ -7,6 +7,7 @@ import {
   AdminExpensesPage,
   AdminExpenseReviewPage,
   AdminPendingPage,
+  AdminPaymentsPage,
   CategoriesPage,
   ExpenseDetailPage,
   ExpenseFormPage,
@@ -51,7 +52,9 @@ export default function App() {
                 <Route path='expenses/:id'        element={<AdminExpenseReviewPage />} />
                 <Route path='approvals'           element={<AdminPendingPage />} />
                 <Route path='approvals/:id'       element={<AdminExpenseReviewPage />} />
-                <Route path='payments'            element={<PlaceholderPage title='Payments' />} />
+                {/* Payment management — list and per-expense detail */}
+                <Route path='payments'            element={<AdminPaymentsPage />} />
+                <Route path='payments/:expenseId' element={<AdminPaymentsPage />} />
               </Route>
             </Route>
           </Route>

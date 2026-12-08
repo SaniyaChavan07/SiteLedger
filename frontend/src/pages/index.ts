@@ -16,4 +16,5 @@ export {
   AdminPendingPage,
   AdminExpenseReviewPage,
   AdminExpensesPage,
+  AdminPaymentsPage,
 } from './expenses';

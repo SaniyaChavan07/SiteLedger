@@ -23,3 +23,4 @@ export {
   rejectExpense,
   getApprovalHistory,
 } from './expenseApi';
+export { recordPayment, listPayments } from './paymentApi';

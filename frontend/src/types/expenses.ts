@@ -100,6 +100,43 @@ export interface AdminExpenseOut extends ExpenseBase {
   payment_status: string;
 }
 
+// ── Payments ──────────────────────────────────────────────────────────────────
+
+/**
+ * Mirrors backend PaymentOut schema exactly.
+ * Note field names: "payment_mode" (not "payment_method"), "remarks" (not "notes").
+ * amount is Decimal serialised as string.
+ */
+export interface PaymentOut {
+  id: number;
+  expense_id: number;
+  recorded_by: number;
+  amount: string;        // Decimal → string
+  payment_date: string;  // ISO date YYYY-MM-DD
+  payment_mode: string;  // "CASH" | "BANK_TRANSFER" | "CHEQUE" | "UPI" | "OTHER"
+  reference_number: string | null;
+  remarks: string | null;
+  created_at: string;
+}
+
+/** Request body for POST /api/v1/expenses/{id}/payments */
+export interface PaymentCreate {
+  amount: string;         // Decimal string — backend receives Decimal
+  payment_method: string; // validated to CASH | BANK_TRANSFER | CHEQUE | UPI | OTHER
+  payment_date?: string | null;        // ISO date YYYY-MM-DD
+  reference_number?: string | null;
+  notes?: string | null;               // mapped → remarks in DB
+}
+
+/** Optional initial payment attached to an approval request */
+export interface InitialPaymentIn {
+  amount: string;
+  payment_method: string;
+  payment_date?: string | null;
+  reference_number?: string | null;
+  notes?: string | null;
+}
+
 // ── Approval events ───────────────────────────────────────────────────────────
 
 export interface ApprovalEventOut {

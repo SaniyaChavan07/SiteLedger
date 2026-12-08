@@ -16,6 +16,7 @@ import type {
   ExpenseUpdate,
   AttachmentOut,
   ApprovalEventOut,
+  InitialPaymentIn,
 } from '../types/expenses';
 
 const BASE = '/api/v1/expenses';
@@ -144,10 +145,10 @@ export function getAdminExpense(id: number): Promise<AdminExpenseOut> {
 }
 
 /** Approve a SUBMITTED expense.  initial_payment is optional. */
-export function approveExpense(id: number): Promise<AdminExpenseOut> {
+export function approveExpense(id: number, initialPayment?: InitialPaymentIn | null): Promise<AdminExpenseOut> {
   return apiFetch<AdminExpenseOut>(`${BASE}/${id}/approve`, {
     method: 'POST',
-    body: JSON.stringify({ initial_payment: null }),
+    body: JSON.stringify({ initial_payment: initialPayment ?? null }),
   });
 }
 

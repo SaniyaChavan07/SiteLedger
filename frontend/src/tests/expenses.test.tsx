@@ -24,7 +24,7 @@
 
 import { render, screen, waitFor, fireEvent } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
-import { MemoryRouter } from 'react-router-dom';
+import { MemoryRouter, Routes, Route } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as expenseApi from '../api/expenseApi';
 import * as siteApi from '../api/siteApi';
@@ -784,11 +784,14 @@ describe('Access control – operator cannot access admin approvals', () => {
     setMockToken();
     vi.spyOn(authApi, 'fetchCurrentUser').mockResolvedValue(MOCK_OPERATOR_USER);
     render(
-      <MemoryRouter initialEntries={['/admin/approvals']}>
+      <MemoryRouter initialEntries={['/admin/approvals', '/operator']} initialIndex={0}>
         <AuthProvider>
-          <RequireRole role='ADMIN' fallback='/operator'>
-            <div>Admin only</div>
-          </RequireRole>
+          <Routes>
+            <Route element={<RequireRole role='ADMIN' fallback='/operator' />}>
+              <Route path='/admin/approvals' element={<div>Admin only</div>} />
+            </Route>
+            <Route path='/operator' element={<div>Operator home</div>} />
+          </Routes>
         </AuthProvider>
       </MemoryRouter>
     );
@@ -804,9 +807,10 @@ describe('OperatorExpenseOut – no payment fields', () => {
     const expense: OperatorExpenseOut = MOCK_DRAFT;
     // TypeScript would error at compile time if these existed on the type,
     // but we can verify at runtime too.
-    expect((expense as Record<string, unknown>)['total_paid']).toBeUndefined();
-    expect((expense as Record<string, unknown>)['outstanding']).toBeUndefined();
-    expect((expense as Record<string, unknown>)['payment_status']).toBeUndefined();
+    const e = expense as unknown as Record<string, unknown>;
+    expect(e['total_paid']).toBeUndefined();
+    expect(e['outstanding']).toBeUndefined();
+    expect(e['payment_status']).toBeUndefined();
   });
 
   it('MyExpensesPage does not render payment columns', async () => {

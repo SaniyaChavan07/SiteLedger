@@ -32,7 +32,7 @@ import type {
   ExpenseItemIn,
   OperatorExpenseOut,
 } from '../../types/expenses';
-import { formatINR, formatDate } from '../../types/models';
+import { formatINR } from '../../types/models';
 import './ExpenseFormPage.css';
 
 interface LineItemDraft {

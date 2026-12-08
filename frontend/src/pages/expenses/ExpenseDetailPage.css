@@ -204,3 +204,32 @@
   font-weight: var(--fw-bold);
   color: var(--color-primary);
 }
+
+/* ── Line items table (read-only view) ──────────────────────────────────────── */
+.line-items-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: var(--text-sm);
+}
+
+.line-items-table th {
+  font-size: var(--text-xs);
+  font-weight: var(--fw-semibold);
+  color: var(--color-text-secondary);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  padding: var(--space-3) var(--space-4);
+  text-align: left;
+  border-bottom: 1px solid var(--color-border);
+}
+
+.line-items-table td {
+  padding: var(--space-3) var(--space-4);
+  vertical-align: middle;
+  color: var(--color-text-primary);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.line-items-table tr:last-child td {
+  border-bottom: none;
+}
