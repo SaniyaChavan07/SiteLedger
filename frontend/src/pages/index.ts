@@ -7,3 +7,13 @@ export { SiteDetailPage } from './SiteDetailPage';
 export { UsersPage } from './UsersPage';
 export { SuppliersPage } from './SuppliersPage';
 export { CategoriesPage } from './CategoriesPage';
+
+// Day 9 — expense management
+export {
+  ExpenseFormPage,
+  ExpenseDetailPage,
+  MyExpensesPage,
+  AdminPendingPage,
+  AdminExpenseReviewPage,
+  AdminExpensesPage,
+} from './expenses';

@@ -1,0 +1,561 @@
+/**
+ * AdminExpenseReviewPage — Full expense review for Admin.
+ *
+ * Displays:
+ *  - Full expense detail (site, supplier, category, operator, line items, total).
+ *  - Attached invoices (download).
+ *  - Approval history.
+ *  - Decision actions: Approve / Return / Reject (only for SUBMITTED expenses).
+ *
+ * Uses AdminExpenseOut which includes payment summary fields (total_paid, outstanding).
+ * Approval/return/rejection reasons are displayed from the history log.
+ */
+
+import { useCallback, useEffect, useState } from 'react';
+import { useNavigate, useParams } from 'react-router-dom';
+import {
+  Button,
+  ConfirmDialog,
+  ErrorBanner,
+  FormField,
+  Modal,
+  PageHeader,
+  Spinner,
+  StatusBadge,
+} from '../../components';
+import type { ExpenseStatus } from '../../components';
+import {
+  getAdminExpense,
+  approveExpense,
+  returnExpense,
+  rejectExpense,
+  getApprovalHistory,
+  downloadAttachment,
+} from '../../api/expenseApi';
+import { listSuppliers } from '../../api/supplierApi';
+import { listCategories } from '../../api/categoryApi';
+import { listSites } from '../../api/siteApi';
+import { listUsers } from '../../api/userApi';
+import type { AdminExpenseOut, ApprovalEventOut, AttachmentOut } from '../../types/expenses';
+import type { SupplierOut, CategoryOut, SiteOut, UserOut } from '../../types/models';
+import { formatINR, formatDate } from '../../types/models';
+import './ExpenseDetailPage.css';
+import '../ManagementPage.css';
+
+const DECISION_LABEL: Record<string, string> = {
+  APPROVED: 'Approved',
+  RETURNED: 'Returned',
+  REJECTED: 'Rejected',
+  SUBMITTED: 'Submitted',
+};
+
+function fileIcon(mime: string | null): string {
+  if (!mime) return '📎';
+  if (mime === 'application/pdf') return '📄';
+  if (mime.startsWith('image/')) return '🖼';
+  return '📎';
+}
+
+function formatBytes(bytes: number | null): string {
+  if (bytes == null) return '';
+  if (bytes < 1024) return `${bytes} B`;
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+export function AdminExpenseReviewPage() {
+  const { id } = useParams<{ id: string }>();
+  const navigate = useNavigate();
+  const expenseId = Number(id);
+
+  const [expense, setExpense] = useState<AdminExpenseOut | null>(null);
+  const [history, setHistory] = useState<ApprovalEventOut[]>([]);
+  const [suppliers, setSuppliers] = useState<SupplierOut[]>([]);
+  const [categories, setCategories] = useState<CategoryOut[]>([]);
+  const [sites, setSites] = useState<SiteOut[]>([]);
+  const [users, setUsers] = useState<UserOut[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
+
+  // Decision state
+  const [approveOpen, setApproveOpen] = useState(false);
+  const [approving, setApproving] = useState(false);
+
+  const [returnOpen, setReturnOpen] = useState(false);
+  const [returnReason, setReturnReason] = useState('');
+  const [returnReasonErr, setReturnReasonErr] = useState('');
+  const [returning, setReturning] = useState(false);
+
+  const [rejectOpen, setRejectOpen] = useState(false);
+  const [rejectReason, setRejectReason] = useState('');
+  const [rejectReasonErr, setRejectReasonErr] = useState('');
+  const [rejecting, setRejecting] = useState(false);
+
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
+
+  // Download
+  const [downloadingId, setDownloadingId] = useState<number | null>(null);
+  const [downloadError, setDownloadError] = useState<string | null>(null);
+
+  async function loadAll() {
+    setLoading(true);
+    setError(null);
+    try {
+      const [exp, hist, sups, cats, sts, usrs] = await Promise.all([
+        getAdminExpense(expenseId),
+        getApprovalHistory(expenseId),
+        listSuppliers(),
+        listCategories(),
+        listSites(),
+        listUsers(),
+      ]);
+      setExpense(exp);
+      setHistory(hist);
+      setSuppliers(sups);
+      setCategories(cats);
+      setSites(sts);
+      setUsers(usrs);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to load expense');
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  useEffect(() => { void loadAll(); }, [expenseId]);
+
+  async function handleApprove() {
+    setApproving(true);
+    try {
+      await approveExpense(expenseId);
+      setApproveOpen(false);
+      setSuccessMsg('Expense approved successfully.');
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Approval failed');
+      setApproveOpen(false);
+    } finally {
+      setApproving(false);
+    }
+  }
+
+  async function handleReturn() {
+    if (!returnReason.trim()) {
+      setReturnReasonErr('A reason is required to return an expense.');
+      return;
+    }
+    setReturning(true);
+    setReturnReasonErr('');
+    try {
+      await returnExpense(expenseId, returnReason.trim());
+      setReturnOpen(false);
+      setReturnReason('');
+      setSuccessMsg('Expense returned to operator for correction.');
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Return failed');
+      setReturnOpen(false);
+    } finally {
+      setReturning(false);
+    }
+  }
+
+  async function handleReject() {
+    if (!rejectReason.trim()) {
+      setRejectReasonErr('A reason is required to reject an expense.');
+      return;
+    }
+    setRejecting(true);
+    setRejectReasonErr('');
+    try {
+      await rejectExpense(expenseId, rejectReason.trim());
+      setRejectOpen(false);
+      setRejectReason('');
+      setSuccessMsg('Expense rejected.');
+      await loadAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Rejection failed');
+      setRejectOpen(false);
+    } finally {
+      setRejecting(false);
+    }
+  }
+
+  async function handleDownload(att: AttachmentOut) {
+    setDownloadingId(att.id);
+    setDownloadError(null);
+    try {
+      await downloadAttachment(att.id);
+    } catch (err) {
+      setDownloadError(err instanceof Error ? err.message : 'Download failed');
+    } finally {
+      setDownloadingId(null);
+    }
+  }
+
+  if (loading) {
+    return (
+      <div style={{ display: 'flex', justifyContent: 'center', padding: '4rem' }}>
+        <Spinner size={40} />
+      </div>
+    );
+  }
+  if (error && !expense) {
+    return <ErrorBanner message={error} onRetry={loadAll} />;
+  }
+  if (!expense) return null;
+
+  const site = sites.find((s) => s.id === expense.site_id);
+  const supplier = suppliers.find((s) => s.id === expense.supplier_id);
+  const category = categories.find((c) => c.id === expense.category_id);
+  const creator = users.find((u) => u.id === expense.created_by);
+
+  const isSubmitted = expense.approval_status === 'SUBMITTED';
+  const decisionColor: Record<string, string> = {
+    APPROVED: 'var(--color-approved)',
+    RETURNED: 'var(--color-returned)',
+    REJECTED: 'var(--color-rejected)',
+    SUBMITTED: 'var(--color-submitted)',
+  };
+
+  return (
+    <div className='mgmt-page'>
+      <PageHeader
+        title={expense.expense_number}
+        subtitle='Admin expense review'
+        actions={
+          <div style={{ display: 'flex', gap: 'var(--space-3)' }}>
+            <Button variant='ghost' onClick={() => navigate(-1)}>← Back</Button>
+            {isSubmitted && (
+              <>
+                <Button variant='secondary' onClick={() => { setReturnReason(''); setReturnReasonErr(''); setReturnOpen(true); }}>
+                  Return
+                </Button>
+                <Button variant='danger' onClick={() => { setRejectReason(''); setRejectReasonErr(''); setRejectOpen(true); }}>
+                  Reject
+                </Button>
+                <Button onClick={() => setApproveOpen(true)}>
+                  Approve
+                </Button>
+              </>
+            )}
+          </div>
+        }
+      />
+
+      {error && <ErrorBanner message={error} />}
+      {successMsg && (
+        <div
+          style={{
+            padding: 'var(--space-4)',
+            background: 'var(--color-approved-bg)',
+            border: '1px solid var(--color-approved)',
+            borderRadius: 'var(--radius-md)',
+            color: 'var(--color-approved)',
+            fontSize: 'var(--text-sm)',
+          }}
+          role='status'
+        >
+          ✓ {successMsg}
+        </div>
+      )}
+
+      <div className='expense-detail'>
+        {/* ── Overview ────────────────────────────────────────────────── */}
+        <div className='detail-section'>
+          <div className='detail-section__header'>
+            <span className='detail-section__title'>Overview</span>
+            <StatusBadge status={expense.approval_status as ExpenseStatus} />
+          </div>
+          <div className='detail-section__body'>
+            <div className='expense-detail__meta-grid'>
+              <div className='expense-detail__meta-item'>
+                <span className='expense-detail__meta-label'>Site</span>
+                <span className='expense-detail__meta-value'>
+                  {site ? `${site.site_code} — ${site.name}` : `Site #${expense.site_id}`}
+                </span>
+              </div>
+              <div className='expense-detail__meta-item'>
+                <span className='expense-detail__meta-label'>Supplier</span>
+                <span className='expense-detail__meta-value'>
+                  {supplier?.name ?? `Supplier #${expense.supplier_id}`}
+                </span>
+              </div>
+              <div className='expense-detail__meta-item'>
+                <span className='expense-detail__meta-label'>Category</span>
+                <span className='expense-detail__meta-value'>
+                  {category?.name ?? `Category #${expense.category_id}`}
+                </span>
+              </div>
+              <div className='expense-detail__meta-item'>
+                <span className='expense-detail__meta-label'>Created By</span>
+                <span className='expense-detail__meta-value'>
+                  {creator ? `${creator.full_name} (${creator.email})` : `User #${expense.created_by}`}
+                </span>
+              </div>
+              <div className='expense-detail__meta-item'>
+                <span className='expense-detail__meta-label'>Invoice Date</span>
+                <span className='expense-detail__meta-value'>
+                  {expense.invoice_date ? formatDate(expense.invoice_date) : '—'}
+                </span>
+              </div>
+              <div className='expense-detail__meta-item'>
+                <span className='expense-detail__meta-label'>Supplier Invoice #</span>
+                <span className='expense-detail__meta-value'>
+                  {expense.supplier_invoice_number ?? '—'}
+                </span>
+              </div>
+              <div className='expense-detail__meta-item'>
+                <span className='expense-detail__meta-label'>Submitted</span>
+                <span className='expense-detail__meta-value'>
+                  {expense.submitted_at ? formatDate(expense.submitted_at) : '—'}
+                </span>
+              </div>
+              <div className='expense-detail__meta-item'>
+                <span className='expense-detail__meta-label'>Created</span>
+                <span className='expense-detail__meta-value'>
+                  {formatDate(expense.created_at)}
+                </span>
+              </div>
+            </div>
+            {expense.notes && (
+              <p style={{ marginTop: 'var(--space-4)', fontSize: 'var(--text-sm)', color: 'var(--color-text-secondary)' }}>
+                {expense.notes}
+              </p>
+            )}
+          </div>
+        </div>
+
+        {/* ── Line items ───────────────────────────────────────────────── */}
+        <div className='detail-section'>
+          <div className='detail-section__header'>
+            <span className='detail-section__title'>Line Items</span>
+          </div>
+          <div style={{ overflowX: 'auto' }}>
+            {expense.items.length === 0 ? (
+              <p style={{ padding: 'var(--space-5) var(--space-6)', color: 'var(--color-text-muted)', fontSize: 'var(--text-sm)' }}>
+                No line items.
+              </p>
+            ) : (
+              <table className='line-items-table' style={{ width: '100%' }}>
+                <thead>
+                  <tr>
+                    <th>Item</th>
+                    <th>Unit</th>
+                    <th style={{ textAlign: 'right' }}>Qty</th>
+                    <th style={{ textAlign: 'right' }}>Unit Price</th>
+                    <th style={{ textAlign: 'right' }}>Line Total</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {expense.items.map((item) => (
+                    <tr key={item.id}>
+                      <td style={{ fontSize: 'var(--text-sm)' }}>{item.item_name}</td>
+                      <td style={{ fontSize: 'var(--text-sm)' }}>{item.unit}</td>
+                      <td style={{ textAlign: 'right', fontSize: 'var(--text-sm)' }}>{item.quantity}</td>
+                      <td style={{ textAlign: 'right', fontSize: 'var(--text-sm)' }}>{formatINR(item.unit_price)}</td>
+                      <td style={{ textAlign: 'right', fontWeight: 600, fontSize: 'var(--text-sm)' }}>{formatINR(item.line_total)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+          <div className='detail-totals'>
+            <div className='detail-total-row'>
+              <span className='detail-total-row__label'>Subtotal</span>
+              <span className='detail-total-row__value'>{formatINR(expense.subtotal)}</span>
+            </div>
+            {Number(expense.additional_charges) > 0 && (
+              <div className='detail-total-row'>
+                <span className='detail-total-row__label'>Additional Charges</span>
+                <span className='detail-total-row__value'>{formatINR(expense.additional_charges)}</span>
+              </div>
+            )}
+            <div className='detail-total-row detail-total-row--grand'>
+              <span className='detail-total-row__label'>Total Amount</span>
+              <span className='detail-total-row__value'>{formatINR(expense.total_amount)}</span>
+            </div>
+          </div>
+        </div>
+
+        {/* ── Attachments ─────────────────────────────────────────────── */}
+        {expense.attachments.length > 0 && (
+          <div className='detail-section'>
+            <div className='detail-section__header'>
+              <span className='detail-section__title'>
+                Supplier Bills &amp; Attachments ({expense.attachments.length})
+              </span>
+            </div>
+            <div className='detail-section__body'>
+              {downloadError && (
+                <div
+                  style={{
+                    color: 'var(--color-rejected)',
+                    fontSize: 'var(--text-sm)',
+                    padding: 'var(--space-3)',
+                    background: 'var(--color-rejected-bg)',
+                    borderRadius: 'var(--radius-sm)',
+                    marginBottom: 'var(--space-4)',
+                  }}
+                >
+                  {downloadError}
+                </div>
+              )}
+              <div className='attachment-list'>
+                {expense.attachments.map((att) => (
+                  <div key={att.id} className='attachment-item'>
+                    <div className='attachment-item__info'>
+                      <span className='attachment-item__icon'>{fileIcon(att.mime_type)}</span>
+                      <div>
+                        <div className='attachment-item__name'>{att.original_filename}</div>
+                        <div className='attachment-item__size'>
+                          {formatBytes(att.file_size_bytes)} · {formatDate(att.uploaded_at)}
+                        </div>
+                      </div>
+                    </div>
+                    <Button
+                      variant='secondary'
+                      size='sm'
+                      disabled={downloadingId === att.id}
+                      onClick={() => void handleDownload(att)}
+                    >
+                      {downloadingId === att.id ? <Spinner size={14} /> : 'Download'}
+                    </Button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* ── Approval History ─────────────────────────────────────────── */}
+        <div className='detail-section'>
+          <div className='detail-section__header'>
+            <span className='detail-section__title'>
+              Approval History ({history.length})
+            </span>
+          </div>
+          <div style={{ overflowX: 'auto' }}>
+            {history.length === 0 ? (
+              <p style={{ padding: 'var(--space-5) var(--space-6)', color: 'var(--color-text-muted)', fontSize: 'var(--text-sm)' }}>
+                No approval events yet.
+              </p>
+            ) : (
+              <table className='history-table'>
+                <thead>
+                  <tr>
+                    <th>Date</th>
+                    <th>Admin</th>
+                    <th>Decision</th>
+                    <th>Reason</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {history.map((ev) => {
+                    const admin = users.find((u) => u.id === ev.admin_id);
+                    return (
+                      <tr key={ev.id}>
+                        <td style={{ whiteSpace: 'nowrap' }}>{formatDate(ev.created_at)}</td>
+                        <td>{admin ? admin.full_name : `Admin #${ev.admin_id}`}</td>
+                        <td>
+                          <span
+                            style={{
+                              color: decisionColor[ev.decision] ?? 'inherit',
+                              fontWeight: 600,
+                            }}
+                          >
+                            {DECISION_LABEL[ev.decision] ?? ev.decision}
+                          </span>
+                        </td>
+                        <td className='reason-cell'>
+                          {ev.reason ?? '—'}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {/* ── Approve dialog ──────────────────────────────────────────────── */}
+      <ConfirmDialog
+        open={approveOpen}
+        onClose={() => setApproveOpen(false)}
+        onConfirm={() => void handleApprove()}
+        title='Approve Expense'
+        message={`Approve ${expense.expense_number} (${formatINR(expense.total_amount)}) for payment? This action cannot be undone.`}
+        confirmLabel='Approve'
+        confirmVariant='primary'
+        loading={approving}
+      />
+
+      {/* ── Return modal ────────────────────────────────────────────────── */}
+      <Modal
+        open={returnOpen}
+        onClose={() => { setReturnOpen(false); setReturnReasonErr(''); }}
+        title='Return Expense'
+        width='480px'
+        footer={
+          <>
+            <Button variant='ghost' onClick={() => { setReturnOpen(false); setReturnReasonErr(''); }} disabled={returning}>
+              Cancel
+            </Button>
+            <Button variant='secondary' onClick={() => void handleReturn()} disabled={returning}>
+              {returning ? <><Spinner size={14} /> Returning…</> : 'Return to Operator'}
+            </Button>
+          </>
+        }
+      >
+        <p style={{ fontSize: 'var(--text-sm)', color: 'var(--color-text-secondary)', marginBottom: 'var(--space-4)' }}>
+          Explain what needs to be corrected. The operator will see this reason.
+        </p>
+        <FormField id='return-reason' label='Return Reason' required error={returnReasonErr}>
+          <textarea
+            className='form-input'
+            value={returnReason}
+            onChange={(e) => { setReturnReason(e.target.value); setReturnReasonErr(''); }}
+            placeholder='Describe the issue that needs to be corrected…'
+            style={{ minHeight: 100 }}
+            aria-invalid={!!returnReasonErr}
+          />
+        </FormField>
+      </Modal>
+
+      {/* ── Reject modal ────────────────────────────────────────────────── */}
+      <Modal
+        open={rejectOpen}
+        onClose={() => { setRejectOpen(false); setRejectReasonErr(''); }}
+        title='Reject Expense'
+        width='480px'
+        footer={
+          <>
+            <Button variant='ghost' onClick={() => { setRejectOpen(false); setRejectReasonErr(''); }} disabled={rejecting}>
+              Cancel
+            </Button>
+            <Button variant='danger' onClick={() => void handleReject()} disabled={rejecting}>
+              {rejecting ? <><Spinner size={14} /> Rejecting…</> : 'Reject Expense'}
+            </Button>
+          </>
+        }
+      >
+        <p style={{ fontSize: 'var(--text-sm)', color: 'var(--color-text-secondary)', marginBottom: 'var(--space-4)' }}>
+          Rejecting is permanent. The operator will not be able to edit or resubmit this expense.
+        </p>
+        <FormField id='reject-reason' label='Rejection Reason' required error={rejectReasonErr}>
+          <textarea
+            className='form-input'
+            value={rejectReason}
+            onChange={(e) => { setRejectReason(e.target.value); setRejectReasonErr(''); }}
+            placeholder='Describe why this expense is being rejected…'
+            style={{ minHeight: 100 }}
+            aria-invalid={!!rejectReasonErr}
+          />
+        </FormField>
+      </Modal>
+    </div>
+  );
+}
