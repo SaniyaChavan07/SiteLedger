@@ -23,9 +23,9 @@ const BASE = '/api/v1/expenses';
 
 // ── Operator-scoped expense calls ────────────────────────────────────────────
 
-/** List own expenses (operator) or all expenses (admin). */
-export function listExpenses(): Promise<OperatorExpenseOut[]> {
-  return apiFetch<OperatorExpenseOut[]>(BASE);
+/** List expenses; the response shape depends on the authenticated user's role. */
+export function listExpenses<T extends OperatorExpenseOut = OperatorExpenseOut>(): Promise<T[]> {
+  return apiFetch<T[]>(BASE);
 }
 
 /** Get a single expense by ID.  Returns operator or admin view depending on role. */

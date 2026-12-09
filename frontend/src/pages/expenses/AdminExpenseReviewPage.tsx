@@ -14,7 +14,7 @@
  *  - Duplicates are not possible: a new approval cannot be triggered twice.
  */
 
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
   Button,
@@ -49,6 +49,7 @@ import type {
 } from '../../types/expenses';
 import type { SupplierOut, CategoryOut, SiteOut, UserOut } from '../../types/models';
 import { formatINR, formatDate } from '../../types/models';
+import { attachmentFileIcon, formatAttachmentSize } from './expenseHelpers';
 import './ExpenseDetailPage.css';
 import '../ManagementPage.css';
 
@@ -75,20 +76,6 @@ const METHOD_LABEL: Record<string, string> = {
   OTHER: 'Other',
 };
 
-function fileIcon(mime: string | null): string {
-  if (!mime) return '\u{1F4CE}';
-  if (mime === 'application/pdf') return '\u{1F4C4}';
-  if (mime.startsWith('image/')) return '\u{1F5BC}';
-  return '\u{1F4CE}';
-}
-
-function formatBytes(bytes: number | null): string {
-  if (bytes == null) return '';
-  if (bytes < 1024) return bytes + ' B';
-  if (bytes < 1024 * 1024) return (bytes / 1024).toFixed(1) + ' KB';
-  return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
-}
-
 export function AdminExpenseReviewPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
@@ -97,12 +84,15 @@ export function AdminExpenseReviewPage() {
   const [expense, setExpense] = useState<AdminExpenseOut | null>(null);
   const [history, setHistory] = useState<ApprovalEventOut[]>([]);
   const [payments, setPayments] = useState<PaymentOut[]>([]);
+  const [paymentsError, setPaymentsError] = useState<string | null>(null);
   const [suppliers, setSuppliers] = useState<SupplierOut[]>([]);
   const [categories, setCategories] = useState<CategoryOut[]>([]);
   const [sites, setSites] = useState<SiteOut[]>([]);
   const [users, setUsers] = useState<UserOut[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadedExpenseId, setLoadedExpenseId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const loadRequestId = useRef(0);
 
   // Approve dialog state
   const [approveOpen, setApproveOpen] = useState(false);
@@ -132,42 +122,76 @@ export function AdminExpenseReviewPage() {
   const [downloadingId, setDownloadingId] = useState<number | null>(null);
   const [downloadError, setDownloadError] = useState<string | null>(null);
 
-  async function loadAll() {
+  const fetchReviewData = useCallback(async () => {
+    const [exp, hist, sups, cats, sts, usrs] = await Promise.all([
+      getAdminExpense(expenseId),
+      getApprovalHistory(expenseId),
+      listSuppliers(),
+      listCategories(),
+      listSites(),
+      listUsers(),
+    ]);
+
+    let pmts: PaymentOut[] = [];
+    let paymentLoadError: string | null = null;
+    if (exp.approval_status === 'APPROVED') {
+      try {
+        pmts = await listPayments(expenseId);
+      } catch (err) {
+        paymentLoadError =
+          err instanceof Error ? err.message : 'Failed to load payment history.';
+      }
+    }
+
+    return { exp, hist, sups, cats, sts, usrs, pmts, paymentLoadError };
+  }, [expenseId]);
+
+  const applyReviewData = useCallback((data: Awaited<ReturnType<typeof fetchReviewData>>) => {
+    setExpense(data.exp);
+    setHistory(data.hist);
+    setSuppliers(data.sups);
+    setCategories(data.cats);
+    setSites(data.sts);
+    setUsers(data.usrs);
+    setPayments(data.pmts);
+    setPaymentsError(data.paymentLoadError);
+    setError(null);
+    setLoading(false);
+    setLoadedExpenseId(expenseId);
+  }, [expenseId]);
+
+  const loadAll = useCallback(async () => {
+    const requestId = ++loadRequestId.current;
     setLoading(true);
     setError(null);
     try {
-      const [exp, hist, sups, cats, sts, usrs] = await Promise.all([
-        getAdminExpense(expenseId),
-        getApprovalHistory(expenseId),
-        listSuppliers(),
-        listCategories(),
-        listSites(),
-        listUsers(),
-      ]);
-      setExpense(exp);
-      setHistory(hist);
-      setSuppliers(sups);
-      setCategories(cats);
-      setSites(sts);
-      setUsers(usrs);
-      // Load payments if expense is approved
-      if ((exp as AdminExpenseOut).approval_status === 'APPROVED') {
-        try {
-          const pmts = await listPayments(expenseId);
-          setPayments(pmts);
-        } catch {
-          // Non-fatal — payment history is secondary
-          setPayments([]);
-        }
-      }
+      const data = await fetchReviewData();
+      if (requestId === loadRequestId.current) applyReviewData(data);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load expense');
-    } finally {
-      setLoading(false);
+      if (requestId === loadRequestId.current) {
+        setError(err instanceof Error ? err.message : 'Failed to load expense');
+        setLoading(false);
+        setLoadedExpenseId(expenseId);
+      }
     }
-  }
+  }, [applyReviewData, expenseId, fetchReviewData]);
 
-  useEffect(() => { void loadAll(); }, [expenseId]);
+  useEffect(() => {
+    if (!Number.isSafeInteger(expenseId) || expenseId <= 0) return;
+    const requestId = ++loadRequestId.current;
+    fetchReviewData()
+      .then((data) => {
+        if (requestId === loadRequestId.current) applyReviewData(data);
+      })
+      .catch((err: unknown) => {
+        if (requestId === loadRequestId.current) {
+          setError(err instanceof Error ? err.message : 'Failed to load expense');
+          setLoading(false);
+          setLoadedExpenseId(expenseId);
+        }
+      });
+    return () => { loadRequestId.current += 1; };
+  }, [applyReviewData, expenseId, fetchReviewData]);
 
   async function handleApprove() {
     // Validate initial payment fields if the checkbox is checked
@@ -269,7 +293,10 @@ export function AdminExpenseReviewPage() {
     }
   }
 
-  if (loading) {
+  if (!Number.isSafeInteger(expenseId) || expenseId <= 0) {
+    return <ErrorBanner message='Invalid expense ID.' />;
+  }
+  if (loading || loadedExpenseId !== expenseId) {
     return (
       <div style={{ display: 'flex', justifyContent: 'center', padding: '4rem' }}>
         <Spinner size={40} />
@@ -517,6 +544,7 @@ export function AdminExpenseReviewPage() {
               )}
 
               {/* Recent payments summary */}
+              {paymentsError && <ErrorBanner message={paymentsError} />}
               {payments.length > 0 && (
                 <div style={{ marginTop: 'var(--space-5)', overflowX: 'auto' }}>
                   <p style={{ fontSize: 'var(--text-xs)', fontWeight: 600, color: 'var(--color-text-muted)', textTransform: 'uppercase', letterSpacing: '0.04em', marginBottom: 'var(--space-3)' }}>
@@ -577,11 +605,11 @@ export function AdminExpenseReviewPage() {
                 {expense.attachments.map((att) => (
                   <div key={att.id} className='attachment-item'>
                     <div className='attachment-item__info'>
-                      <span className='attachment-item__icon'>{fileIcon(att.mime_type)}</span>
+                      <span className='attachment-item__icon'>{attachmentFileIcon(att.mime_type)}</span>
                       <div>
                         <div className='attachment-item__name'>{att.original_filename}</div>
                         <div className='attachment-item__size'>
-                          {formatBytes(att.file_size_bytes)} · {formatDate(att.uploaded_at)}
+                          {formatAttachmentSize(att.file_size_bytes)} · {formatDate(att.uploaded_at)}
                         </div>
                       </div>
                     </div>
@@ -768,7 +796,7 @@ export function AdminExpenseReviewPage() {
       <Modal
         open={rejectOpen}
         onClose={() => { setRejectOpen(false); setRejectReasonErr(''); }}
-        title='Reject Expense'
+        title='Confirm Rejection'
         width='480px'
         footer={
           <>

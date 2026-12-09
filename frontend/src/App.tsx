@@ -13,8 +13,10 @@ import {
   ExpenseFormPage,
   LoginPage,
   MyExpensesPage,
+  MySitesPage,
   NotFoundPage,
   OperatorDashboardPage,
+  OperatorSiteDetailPage,
   SiteDetailPage,
   SitesPage,
   SuppliersPage,
@@ -52,7 +54,6 @@ export default function App() {
                 <Route path='expenses/:id'        element={<AdminExpenseReviewPage />} />
                 <Route path='approvals'           element={<AdminPendingPage />} />
                 <Route path='approvals/:id'       element={<AdminExpenseReviewPage />} />
-                {/* Payment management — list and per-expense detail */}
                 <Route path='payments'            element={<AdminPaymentsPage />} />
                 <Route path='payments/:expenseId' element={<AdminPaymentsPage />} />
               </Route>
@@ -64,7 +65,8 @@ export default function App() {
             <Route element={<RequireRole role='SITE_OPERATOR' fallback='/admin' />}>
               <Route path='/operator' element={<OperatorLayout />}>
                 <Route index element={<OperatorDashboardPage />} />
-                <Route path='my-sites'                element={<PlaceholderPage title='My Sites' />} />
+                <Route path='my-sites'                element={<MySitesPage />} />
+                <Route path='sites/:siteId'           element={<OperatorSiteDetailPage />} />
                 <Route path='my-expenses'             element={<MyExpensesPage />} />
                 <Route path='my-expenses/new'         element={<ExpenseFormPage />} />
                 <Route path='my-expenses/:id'         element={<ExpenseDetailPage />} />
@@ -77,14 +79,5 @@ export default function App() {
         </Routes>
       </AuthProvider>
     </BrowserRouter>
-  );
-}
-
-function PlaceholderPage({ title }: { title: string }) {
-  return (
-    <div style={{ padding: '2rem', color: 'var(--color-text-secondary)' }}>
-      <h2 style={{ marginBottom: '0.5rem' }}>{title}</h2>
-      <p>This page will be implemented in a later sprint.</p>
-    </div>
   );
 }

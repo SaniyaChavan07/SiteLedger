@@ -6,6 +6,6 @@ import type { FetchState } from './useFetch';
 
 /** Lists the current user's expenses (operators) or all expenses (admin). */
 export function useExpenses(): FetchState<OperatorExpenseOut[]> {
-  const fetcher = useCallback(listExpenses, []);
+  const fetcher = useCallback(() => listExpenses(), []);
   return useFetch<OperatorExpenseOut[]>(fetcher);
 }

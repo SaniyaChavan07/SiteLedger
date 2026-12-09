@@ -89,9 +89,7 @@ interface ExpenseBase {
 }
 
 /** Returned for SITE_OPERATOR — no payment data. */
-export interface OperatorExpenseOut extends ExpenseBase {
-  // intentionally no payment fields
-}
+export type OperatorExpenseOut = ExpenseBase;
 
 /** Returned for ADMIN — includes payment summary. */
 export interface AdminExpenseOut extends ExpenseBase {

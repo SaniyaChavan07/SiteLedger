@@ -582,6 +582,16 @@ class TestAttachments:
         )
         assert resp.status_code == 400
 
+    def test_file_type_must_match_extension(
+        self, client, operator_token, draft_expense
+    ):
+        resp = client.post(
+            f"/api/v1/expenses/{draft_expense.id}/attachments",
+            files=[("file", ("invoice.pdf", io.BytesIO(b"image"), "image/png"))],
+            headers=hdr(operator_token),
+        )
+        assert resp.status_code == 400
+
     def test_file_size_limit_enforced(
         self, client, operator_token, draft_expense
     ):

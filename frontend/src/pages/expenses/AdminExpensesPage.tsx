@@ -11,16 +11,8 @@ import type { ExpenseStatus } from '../../components';
 import { useExpenses } from '../../hooks/useExpenses';
 import type { OperatorExpenseOut } from '../../types/expenses';
 import { formatINR, formatDate } from '../../types/models';
+import { EXPENSE_STATUS_OPTIONS } from './expenseStatusOptions';
 import '../ManagementPage.css';
-
-const STATUS_OPTIONS = [
-  { value: '', label: 'All Statuses' },
-  { value: 'DRAFT', label: 'Draft' },
-  { value: 'SUBMITTED', label: 'Submitted' },
-  { value: 'RETURNED', label: 'Returned' },
-  { value: 'APPROVED', label: 'Approved' },
-  { value: 'REJECTED', label: 'Rejected' },
-];
 
 export function AdminExpensesPage() {
   const { data, loading, error, reload } = useExpenses();
@@ -95,7 +87,7 @@ export function AdminExpensesPage() {
             style={{ width: 'auto', minWidth: 160 }}
             aria-label='Filter by status'
           >
-            {STATUS_OPTIONS.map((o) => (
+            {EXPENSE_STATUS_OPTIONS.map((o) => (
               <option key={o.value} value={o.value}>{o.label}</option>
             ))}
           </select>

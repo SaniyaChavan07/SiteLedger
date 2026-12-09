@@ -18,3 +18,6 @@ export {
   AdminExpensesPage,
   AdminPaymentsPage,
 } from './expenses';
+
+// Operator My Sites
+export { MySitesPage, OperatorSiteDetailPage } from './operator';

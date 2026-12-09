@@ -11,7 +11,7 @@
  * Payment fields are intentionally absent — Operators must never see them.
  */
 
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
   Button,
@@ -29,39 +29,31 @@ import { listSites } from '../../api/siteApi';
 import type { OperatorExpenseOut, AttachmentOut } from '../../types/expenses';
 import type { SupplierOut, CategoryOut, SiteOut } from '../../types/models';
 import { formatINR, formatDate } from '../../types/models';
+import {
+  attachmentFileIcon,
+  formatAttachmentSize,
+  getAttachmentFileError,
+} from './expenseHelpers';
 import './ExpenseDetailPage.css';
 import '../ManagementPage.css';
 
 const EDITABLE_STATUSES = ['DRAFT', 'RETURNED'];
 const SUBMITTABLE_STATUSES = ['DRAFT', 'RETURNED'];
-const ALLOWED_TYPES = ['application/pdf', 'image/jpeg', 'image/png'];
-const MAX_FILE_BYTES = 5 * 1024 * 1024; // 5 MB
-
-function fileIcon(mime: string | null): string {
-  if (!mime) return '📎';
-  if (mime === 'application/pdf') return '📄';
-  if (mime.startsWith('image/')) return '🖼';
-  return '📎';
-}
-
-function formatBytes(bytes: number | null): string {
-  if (bytes == null) return '';
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
-}
 
 export function ExpenseDetailPage() {
   const { id } = useParams<{ id: string }>();
   const navigate = useNavigate();
   const expenseId = Number(id);
+  const validExpenseId = Number.isSafeInteger(expenseId) && expenseId > 0;
 
   const [expense, setExpense] = useState<OperatorExpenseOut | null>(null);
   const [suppliers, setSuppliers] = useState<SupplierOut[]>([]);
   const [categories, setCategories] = useState<CategoryOut[]>([]);
   const [sites, setSites] = useState<SiteOut[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadedExpenseId, setLoadedExpenseId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const loadRequestId = useRef(0);
 
   // Submit
   const [submitOpen, setSubmitOpen] = useState(false);
@@ -77,28 +69,62 @@ export function ExpenseDetailPage() {
   const [downloadingId, setDownloadingId] = useState<number | null>(null);
   const [downloadError, setDownloadError] = useState<string | null>(null);
 
-  async function loadExpense() {
-    setLoading(true);
-    setError(null);
-    try {
-      const [exp, sups, cats, sts] = await Promise.all([
-        getExpense(expenseId),
-        listSuppliers(),
-        listCategories(),
-        listSites(),
-      ]);
+  const fetchExpenseData = useCallback(
+    () => Promise.all([
+      getExpense(expenseId),
+      listSuppliers(),
+      listCategories(),
+      listSites(),
+    ]),
+    [expenseId]
+  );
+
+  const applyExpenseData = useCallback(
+    ([exp, sups, cats, sts]: Awaited<ReturnType<typeof fetchExpenseData>>) => {
       setExpense(exp);
       setSuppliers(sups);
       setCategories(cats);
       setSites(sts);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load expense');
-    } finally {
+      setError(null);
       setLoading(false);
-    }
-  }
+      setLoadedExpenseId(expenseId);
+    },
+    [expenseId]
+  );
 
-  useEffect(() => { void loadExpense(); }, [expenseId]);
+  const loadExpense = useCallback(async () => {
+    if (!validExpenseId) return;
+    const requestId = ++loadRequestId.current;
+    setLoading(true);
+    setError(null);
+    try {
+      const data = await fetchExpenseData();
+      if (requestId === loadRequestId.current) applyExpenseData(data);
+    } catch (err) {
+      if (requestId === loadRequestId.current) {
+        setError(err instanceof Error ? err.message : 'Failed to load expense');
+        setLoading(false);
+        setLoadedExpenseId(expenseId);
+      }
+    }
+  }, [applyExpenseData, expenseId, fetchExpenseData, validExpenseId]);
+
+  useEffect(() => {
+    if (!validExpenseId) return;
+    const requestId = ++loadRequestId.current;
+    fetchExpenseData()
+      .then((data) => {
+        if (requestId === loadRequestId.current) applyExpenseData(data);
+      })
+      .catch((err: unknown) => {
+        if (requestId === loadRequestId.current) {
+          setError(err instanceof Error ? err.message : 'Failed to load expense');
+          setLoading(false);
+          setLoadedExpenseId(expenseId);
+        }
+      });
+    return () => { loadRequestId.current += 1; };
+  }, [applyExpenseData, expenseId, fetchExpenseData, validExpenseId]);
 
   async function handleSubmit() {
     setSubmitting(true);
@@ -125,16 +151,9 @@ export function ExpenseDetailPage() {
 
     setUploadError(null);
 
-    if (!ALLOWED_TYPES.includes(file.type)) {
-      setUploadError('Only PDF, JPEG and PNG files are allowed.');
-      return;
-    }
-    if (file.size > MAX_FILE_BYTES) {
-      setUploadError('File must not exceed 5 MB.');
-      return;
-    }
-    if (file.size === 0) {
-      setUploadError('File is empty.');
+    const fileError = getAttachmentFileError(file);
+    if (fileError) {
+      setUploadError(fileError);
       return;
     }
 
@@ -161,7 +180,10 @@ export function ExpenseDetailPage() {
     }
   }
 
-  if (loading) {
+  if (!validExpenseId) {
+    return <ErrorBanner message='Invalid expense ID.' />;
+  }
+  if (loading || loadedExpenseId !== expenseId) {
     return (
       <div style={{ display: 'flex', justifyContent: 'center', padding: '4rem' }}>
         <Spinner size={40} />
@@ -397,11 +419,11 @@ export function ExpenseDetailPage() {
                 {expense.attachments.map((att) => (
                   <div key={att.id} className='attachment-item'>
                     <div className='attachment-item__info'>
-                      <span className='attachment-item__icon'>{fileIcon(att.mime_type)}</span>
+                      <span className='attachment-item__icon'>{attachmentFileIcon(att.mime_type)}</span>
                       <div>
                         <div className='attachment-item__name'>{att.original_filename}</div>
                         <div className='attachment-item__size'>
-                          {formatBytes(att.file_size_bytes)} · {formatDate(att.uploaded_at)}
+                          {formatAttachmentSize(att.file_size_bytes)} · {formatDate(att.uploaded_at)}
                         </div>
                       </div>
                     </div>
@@ -442,7 +464,7 @@ export function ExpenseDetailPage() {
                       <span className='upload-zone__label'>
                         Click to upload an invoice
                       </span>
-                      <span className='upload-zone__sub'>PDF, JPEG or PNG · max 5 MB</span>
+                      <span className='upload-zone__sub'>PDF, JPEG or PNG · size limit applies</span>
                     </>
                   )}
                 </div>

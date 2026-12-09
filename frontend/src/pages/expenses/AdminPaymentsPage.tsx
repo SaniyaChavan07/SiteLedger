@@ -14,7 +14,7 @@
  *  - Display NOT_PAID | PARTIALLY_PAID | PAID from backend
  */
 
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
   Button,
@@ -28,15 +28,19 @@ import {
   StatCard,
 } from '../../components';
 import type { Column } from '../../components';
-import { listExpenses, getAdminExpense } from '../../api/expenseApi';
-import { listPayments, recordPayment } from '../../api/paymentApi';
+import { listExpenses, getAdminExpense, downloadAttachment } from '../../api/expenseApi';
+import { listPayments, recordPayment, uploadPaymentProof, listPaymentProofs } from '../../api/paymentApi';
 import { listSites } from '../../api/siteApi';
 import { listSuppliers } from '../../api/supplierApi';
-import { listUsers } from '../../api/userApi';
-import type { AdminExpenseOut, PaymentOut, PaymentCreate } from '../../types/expenses';
-import type { SiteOut, SupplierOut, UserOut } from '../../types/models';
+import type { AdminExpenseOut, PaymentOut, PaymentCreate, AttachmentOut } from '../../types/expenses';
+import type { SiteOut, SupplierOut } from '../../types/models';
 import { formatINR, formatDate } from '../../types/models';
 import { ApiError } from '../../api/apiClient';
+import {
+  attachmentFileIcon,
+  formatAttachmentSize,
+  getAttachmentFileError,
+} from './expenseHelpers';
 import '../ManagementPage.css';
 import './AdminPaymentsPage.css';
 
@@ -77,30 +81,38 @@ function PaymentListView({ onSelect }: { onSelect: (id: number) => void }) {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<string>('');
+  const [refreshKey, setRefreshKey] = useState(0);
 
-  async function load() {
+  useEffect(() => {
+    let cancelled = false;
+    Promise.all([
+      listExpenses<AdminExpenseOut>(),
+      listSites(),
+      listSuppliers(),
+    ])
+      .then(([exps, sts, sups]) => {
+        if (cancelled) return;
+        setExpenses(exps.filter((e) => e.approval_status === 'APPROVED'));
+        setSites(sts);
+        setSuppliers(sups);
+        setError(null);
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) {
+          setError(err instanceof Error ? err.message : 'Failed to load expenses');
+        }
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => { cancelled = true; };
+  }, [refreshKey]);
+
+  const reload = () => {
     setLoading(true);
     setError(null);
-    try {
-      const [exps, sts, sups] = await Promise.all([
-        listExpenses() as Promise<AdminExpenseOut[]>,
-        listSites(),
-        listSuppliers(),
-      ]);
-      // Show only APPROVED expenses in the payment queue
-      setExpenses((exps as AdminExpenseOut[]).filter(
-        (e) => e.approval_status === 'APPROVED'
-      ));
-      setSites(sts);
-      setSuppliers(sups);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load expenses');
-    } finally {
-      setLoading(false);
-    }
-  }
-
-  useEffect(() => { void load(); }, []);
+    setRefreshKey((key) => key + 1);
+  };
 
   const filtered = statusFilter
     ? expenses.filter((e) => e.payment_status === statusFilter)
@@ -194,7 +206,7 @@ function PaymentListView({ onSelect }: { onSelect: (id: number) => void }) {
         subtitle='Manage payments against approved expenses'
         actions={
           <button
-            onClick={() => void load()}
+            onClick={reload}
             style={{
               background: 'none',
               border: '1px solid var(--color-border)',
@@ -211,7 +223,7 @@ function PaymentListView({ onSelect }: { onSelect: (id: number) => void }) {
         }
       />
 
-      {error && <ErrorBanner message={error} onRetry={load} />}
+      {error && <ErrorBanner message={error} onRetry={reload} />}
 
       {/* Summary stats — derived from server-returned values, not computed */}
       <div className='mgmt-stats'>
@@ -261,9 +273,10 @@ function PaymentDetailView({ expenseId }: { expenseId: number }) {
   const [payments, setPayments] = useState<PaymentOut[]>([]);
   const [sites, setSites] = useState<SiteOut[]>([]);
   const [suppliers, setSuppliers] = useState<SupplierOut[]>([]);
-  const [users, setUsers] = useState<UserOut[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadedExpenseId, setLoadedExpenseId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const loadRequestId = useRef(0);
 
   // Payment form state
   const [formOpen, setFormOpen] = useState(false);
@@ -279,30 +292,126 @@ function PaymentDetailView({ expenseId }: { expenseId: number }) {
   const [referenceNumber, setReferenceNumber] = useState('');
   const [notes, setNotes] = useState('');
 
+  // Proof upload state
+  const [proofUploadOpen, setProofUploadOpen] = useState(false);
+  const [paymentToUpload, setPaymentToUpload] = useState<number | null>(null);
+  const [proofFile, setProofFile] = useState<File | null>(null);
+  const [proofError, setProofError] = useState<string | null>(null);
+  const [uploadingProof, setUploadingProof] = useState(false);
+  const [downloadingProofId, setDownloadingProofId] = useState<number | null>(null);
+  const [proofAttachments, setProofAttachments] = useState<Record<number, AttachmentOut[]>>({});
+  const [proofLoadErrors, setProofLoadErrors] = useState<Record<number, string>>({});
+
+  const fetchAll = useCallback(async () => {
+    const [exp, pmts, sts, sups] = await Promise.all([
+      getAdminExpense(expenseId),
+      listPayments(expenseId),
+      listSites(),
+      listSuppliers(),
+    ]);
+    const proofs: Record<number, AttachmentOut[]> = {};
+    const proofErrors: Record<number, string> = {};
+    const proofResults = await Promise.all(pmts.map(async (payment) => {
+      try {
+        return {
+          paymentId: payment.id,
+          attachments: await listPaymentProofs(expenseId, payment.id),
+          error: null,
+        };
+      } catch (err) {
+        return {
+          paymentId: payment.id,
+          attachments: [],
+          error: err instanceof Error ? err.message : 'Failed to load payment proof files.',
+        };
+      }
+    }));
+    for (const result of proofResults) {
+      proofs[result.paymentId] = result.attachments;
+      if (result.error) proofErrors[result.paymentId] = result.error;
+    }
+    return { exp, pmts, sts, sups, proofs, proofErrors };
+  }, [expenseId]);
+
+  const applyAll = useCallback((data: Awaited<ReturnType<typeof fetchAll>>) => {
+    setExpense(data.exp);
+    setPayments(data.pmts);
+    setSites(data.sts);
+    setSuppliers(data.sups);
+    setProofAttachments(data.proofs);
+    setProofLoadErrors(data.proofErrors);
+    setError(null);
+    setLoading(false);
+    setLoadedExpenseId(expenseId);
+  }, [expenseId]);
+
   const loadAll = useCallback(async () => {
+    const requestId = ++loadRequestId.current;
     setLoading(true);
     setError(null);
     try {
-      const [exp, pmts, sts, sups, usrs] = await Promise.all([
-        getAdminExpense(expenseId),
-        listPayments(expenseId),
-        listSites(),
-        listSuppliers(),
-        listUsers(),
-      ]);
-      setExpense(exp as AdminExpenseOut);
-      setPayments(pmts);
-      setSites(sts);
-      setSuppliers(sups);
-      setUsers(usrs);
+      const data = await fetchAll();
+      if (requestId === loadRequestId.current) applyAll(data);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load');
-    } finally {
-      setLoading(false);
+      if (requestId === loadRequestId.current) {
+        setError(err instanceof Error ? err.message : 'Failed to load');
+        setLoading(false);
+        setLoadedExpenseId(expenseId);
+      }
     }
-  }, [expenseId]);
+  }, [applyAll, expenseId, fetchAll]);
 
-  useEffect(() => { void loadAll(); }, [loadAll]);
+  async function handleUploadProof() {
+    if (!proofFile || paymentToUpload === null) return;
+
+    setUploadingProof(true);
+    setProofError(null);
+
+    try {
+      await uploadPaymentProof(expenseId, paymentToUpload, proofFile);
+      setProofUploadOpen(false);
+      setProofFile(null);
+      setSuccessMsg('Payment proof uploaded successfully.');
+      // Reload to show the new proof
+      void loadAll();
+    } catch (err) {
+      if (err instanceof ApiError) {
+        setProofError(err.message);
+      } else {
+        setProofError(err instanceof Error ? err.message : 'Upload failed.');
+      }
+    } finally {
+      setUploadingProof(false);
+    }
+  }
+
+  async function handleDownloadProof(att: AttachmentOut) {
+    setDownloadingProofId(att.id);
+    try {
+      await downloadAttachment(att.id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Download failed');
+    } finally {
+      setDownloadingProofId(null);
+    }
+  }
+
+  useEffect(() => {
+    if (!Number.isSafeInteger(expenseId) || expenseId <= 0) return;
+    const requestId = ++loadRequestId.current;
+    fetchAll()
+      .then((data) => {
+        if (requestId === loadRequestId.current) applyAll(data);
+      })
+      .catch((err: unknown) => {
+        if (requestId === loadRequestId.current) {
+          setError(err instanceof Error ? err.message : 'Failed to load');
+          setLoading(false);
+          setLoadedExpenseId(expenseId);
+        }
+      });
+    return () => { loadRequestId.current += 1; };
+  }, [applyAll, expenseId, fetchAll]);
 
   function openForm() {
     setAmount('');
@@ -374,7 +483,10 @@ function PaymentDetailView({ expenseId }: { expenseId: number }) {
     }
   }
 
-  if (loading) {
+  if (!Number.isSafeInteger(expenseId) || expenseId <= 0) {
+    return <ErrorBanner message='Invalid expense ID.' />;
+  }
+  if (loading || loadedExpenseId !== expenseId) {
     return (
       <div style={{ display: 'flex', justifyContent: 'center', padding: '4rem' }}>
         <Spinner size={40} />
@@ -392,58 +504,6 @@ function PaymentDetailView({ expenseId }: { expenseId: number }) {
   const supplier = suppliers.find((s) => s.id === expense.supplier_id);
   const outstanding = Number(expense.outstanding);
   const isApproved = expense.approval_status === 'APPROVED';
-
-  const paymentColumns: Column<PaymentOut>[] = [
-    {
-      key: 'date',
-      header: 'Date',
-      render: (r) => <span style={{ whiteSpace: 'nowrap' }}>{formatDate(r.payment_date)}</span>,
-    },
-    {
-      key: 'amount',
-      header: 'Amount',
-      render: (r) => (
-        <strong style={{ color: 'var(--color-approved)' }}>{formatINR(r.amount)}</strong>
-      ),
-    },
-    {
-      key: 'method',
-      header: 'Method',
-      render: (r) => (
-        <span className='payment-method-badge'>{METHOD_LABEL[r.payment_mode] ?? r.payment_mode}</span>
-      ),
-    },
-    {
-      key: 'ref',
-      header: 'Reference',
-      render: (r) => (
-        <code style={{ fontSize: 'var(--text-xs)', fontFamily: 'var(--font-mono)' }}>
-          {r.reference_number ?? '—'}
-        </code>
-      ),
-    },
-    {
-      key: 'notes',
-      header: 'Notes',
-      render: (r) => (
-        <span style={{ color: 'var(--color-text-secondary)', fontSize: 'var(--text-xs)' }}>
-          {r.remarks ?? '—'}
-        </span>
-      ),
-    },
-    {
-      key: 'recorded_by',
-      header: 'Recorded By',
-      render: (r) => {
-        const u = users.find((u) => u.id === r.recorded_by);
-        return (
-          <span style={{ fontSize: 'var(--text-xs)', color: 'var(--color-text-secondary)' }}>
-            {u ? u.full_name : `Admin #${r.recorded_by}`}
-          </span>
-        );
-      },
-    },
-  ];
 
   return (
     <div className='mgmt-page'>
@@ -530,14 +590,141 @@ function PaymentDetailView({ expenseId }: { expenseId: number }) {
             Payment History ({payments.length})
           </h3>
         </div>
-        <DataTable
-          columns={paymentColumns}
-          rows={payments}
-          loading={false}
-          rowKey={(r) => r.id}
-          emptyMessage='No payments recorded yet.'
-        />
+        <div style={{ overflowX: 'auto' }}>
+          {payments.length === 0 ? (
+            <p style={{ padding: 'var(--space-5) var(--space-6)', color: 'var(--color-text-muted)', fontSize: 'var(--text-sm)' }}>
+              No payments recorded yet.
+            </p>
+          ) : (
+            <table className='history-table' style={{ width: '100%' }}>
+              <thead>
+                <tr>
+                  <th>Date</th>
+                  <th>Amount</th>
+                  <th>Method</th>
+                  <th>Reference</th>
+                  <th>Notes</th>
+                  <th>Proof</th>
+                </tr>
+              </thead>
+              <tbody>
+                {payments.map((p) => {
+                  const paymentProofs = proofAttachments[p.id] || [];
+                  return (
+                    <tr key={p.id}>
+                      <td style={{ whiteSpace: 'nowrap' }}>{formatDate(p.payment_date)}</td>
+                      <td style={{ color: 'var(--color-approved)', fontWeight: 600 }}>{formatINR(p.amount)}</td>
+                      <td>{METHOD_LABEL[p.payment_mode] ?? p.payment_mode}</td>
+                      <td>
+                        <code style={{ fontSize: 'var(--text-xs)' }}>{p.reference_number ?? '—'}</code>
+                      </td>
+                      <td className='reason-cell'>{p.remarks ?? '—'}</td>
+                      <td>
+                        <div style={{ display: 'flex', gap: 'var(--space-2)', flexWrap: 'wrap', alignItems: 'center' }}>
+                          {paymentProofs.map((att) => (
+                            <div key={att.id} style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
+                              <span>{attachmentFileIcon(att.mime_type)}</span>
+                              <span>{att.original_filename}</span>
+                              <Button
+                                variant='ghost'
+                                size='sm'
+                                disabled={downloadingProofId === att.id}
+                                onClick={() => void handleDownloadProof(att)}
+                                style={{ fontSize: 'var(--text-xs)' }}
+                              >
+                                {downloadingProofId === att.id ? <Spinner size={12} /> : 'Download'}
+                              </Button>
+                            </div>
+                          ))}
+                          {proofLoadErrors[p.id] && (
+                            <span role='alert' style={{ color: 'var(--color-rejected)', fontSize: 'var(--text-xs)' }}>
+                              Could not load proof files: {proofLoadErrors[p.id]}
+                            </span>
+                          )}
+                          <Button
+                            variant='secondary'
+                            size='sm'
+                            onClick={() => {
+                              setPaymentToUpload(p.id);
+                              setProofFile(null);
+                              setProofError(null);
+                              setProofUploadOpen(true);
+                            }}
+                          >
+                            + Upload
+                          </Button>
+                        </div>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          )}
+        </div>
       </div>
+
+      {/* ── Proof upload modal ─────────────────────────────────────── */}
+      <Modal
+        open={proofUploadOpen}
+        onClose={() => { setProofUploadOpen(false); setProofFile(null); setProofError(null); }}
+        title='Upload Payment Proof'
+        width='420px'
+        footer={
+          <>
+            <Button
+              variant='ghost'
+              onClick={() => { setProofUploadOpen(false); setProofFile(null); setProofError(null); }}
+              disabled={uploadingProof}
+            >
+              Cancel
+            </Button>
+            <Button
+              onClick={() => void handleUploadProof()}
+              disabled={uploadingProof || !proofFile}
+            >
+              {uploadingProof ? <><Spinner size={14} /> Uploading…</> : 'Upload Proof'}
+            </Button>
+          </>
+        }
+      >
+        {proofError && (
+          <div className='payment-form-error' role='alert' style={{ marginBottom: 'var(--space-4)' }}>
+            {proofError}
+          </div>
+        )}
+
+        <p style={{ fontSize: 'var(--text-sm)', color: 'var(--color-text-secondary)', marginBottom: 'var(--space-4)' }}>
+          Upload optional proof document (jpeg, png, pdf, max 5 MB) for payment #{paymentToUpload}.
+        </p>
+
+        <div>
+          <input
+            type='file'
+            accept='.pdf,.jpg,.jpeg,.png'
+            aria-label='Payment proof file'
+            data-testid='payment-proof-file-input'
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              e.currentTarget.value = '';
+              setProofFile(null);
+              if (!file) {
+                setProofError(null);
+                return;
+              }
+              const fileError = getAttachmentFileError(file);
+              setProofError(fileError);
+              if (!fileError) setProofFile(file);
+            }}
+            style={{ fontSize: 'var(--text-sm)' }}
+          />
+          {proofFile && (
+            <p style={{ fontSize: 'var(--text-xs)', color: 'var(--color-text-secondary)', marginTop: 'var(--space-2)' }}>
+              Selected: {proofFile.name} ({formatAttachmentSize(proofFile.size)})
+            </p>
+          )}
+        </div>
+      </Modal>
 
       {/* ── Record payment modal ─────────────────────────────────────── */}
       <Modal

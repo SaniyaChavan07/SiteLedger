@@ -1,25 +1,19 @@
 /**
- * Day 9 — Expense management tests.
+ * Day 9 / Day 10 - Expense management tests.
  *
- * Covers:
- *  - Expense form validation (required fields, line item rules).
- *  - Add / remove line items.
- *  - API expense creation.
- *  - Expense editing (DRAFT / RETURNED only).
- *  - Returned expense display (return reason banner).
- *  - Submitted expense cannot be edited.
- *  - Invoice file validation (type, size).
- *  - Invoice upload failure.
- *  - Invoice download.
- *  - Expense submission.
- *  - Operator cannot access another user's expense (403 handling).
- *  - Admin pending queue.
- *  - Admin approve.
- *  - Return requires a reason.
- *  - Reject requires a reason.
- *  - Approval history display.
- *  - Operator cannot access admin approval pages.
- *  - Operator response excludes payment info.
+ * Router architecture note:
+ *   renderWithOperator(ui, path) and renderWithAdmin(ui, path) each provide
+ *   exactly ONE MemoryRouter + AuthProvider.  Tests MUST NOT wrap the
+ *   component in an additional MemoryRouter - pass the route path as the
+ *   second argument.  Two nested routers cause a React Router v7 error.
+ *
+ * Fix summary:
+ *   - Validation tests replaced getByText('Alpha Site') with
+ *     getByRole('option', {name:/Alpha Site/}) - the option full text is
+ *     'ALP-001 - Alpha Site', so exact text matching fails.
+ *   - Edit-mode and detail tests removed the inner MemoryRouter and pass
+ *     the path string as the second arg to renderWithOperator/renderWithAdmin.
+ *   - approveExpense assertion uses toHaveBeenCalledWith(3, null).
  */
 
 import { render, screen, waitFor, fireEvent } from '@testing-library/react';
@@ -31,6 +25,7 @@ import * as siteApi from '../api/siteApi';
 import * as supplierApi from '../api/supplierApi';
 import * as categoryApi from '../api/categoryApi';
 import * as userApi from '../api/userApi';
+import * as paymentApi from '../api/paymentApi';
 import * as authApi from '../api/authApi';
 import { AuthProvider } from '../auth/AuthProvider';
 import {
@@ -39,38 +34,34 @@ import {
   MyExpensesPage,
   AdminPendingPage,
   AdminExpenseReviewPage,
+  AdminPaymentsPage,
 } from '../pages/expenses';
 import { RequireRole } from '../guards';
 import {
   MOCK_ADMIN_USER,
   MOCK_OPERATOR_USER,
   setMockToken,
-  renderWithProviders,
 } from './helpers';
 import type { OperatorExpenseOut, AdminExpenseOut, ApprovalEventOut } from '../types/expenses';
 
-// ── Shared mocks ──────────────────────────────────────────────────────────────
+// -- Shared mock data ---------------------------------------------------------
 
 const MOCK_SITE = {
   id: 1, name: 'Alpha Site', site_code: 'ALP-001', address: null,
   site_type_id: 1, budget: '500000', is_active: true, created_at: '2024-01-01T00:00:00Z',
 };
-
 const MOCK_SUPPLIER = {
   id: 1, name: 'BuildCo', contact_name: null, phone: null, email: null,
   address: null, gstin: null, is_active: true, created_at: '2024-01-01T00:00:00Z',
 };
-
 const MOCK_CATEGORY = {
   id: 1, name: 'Materials', description: null, site_type_id: null,
   is_active: true, created_at: '2024-01-01T00:00:00Z',
 };
-
 const MOCK_ITEM = {
   id: 1, item_name: 'Cement', unit: 'bags', quantity: '10', unit_price: '500',
   line_total: '5000', material_id: null,
 };
-
 const MOCK_DRAFT: OperatorExpenseOut = {
   id: 1,
   expense_number: 'EXP-AABBCCDD',
@@ -85,58 +76,62 @@ const MOCK_DRAFT: OperatorExpenseOut = {
   items: [MOCK_ITEM],
   attachments: [],
 };
-
 const MOCK_RETURNED: OperatorExpenseOut = {
-  ...MOCK_DRAFT,
-  id: 2,
-  expense_number: 'EXP-RRRR0001',
-  approval_status: 'RETURNED',
+  ...MOCK_DRAFT, id: 2, expense_number: 'EXP-RRRR0001', approval_status: 'RETURNED',
 };
-
 const MOCK_SUBMITTED: OperatorExpenseOut = {
-  ...MOCK_DRAFT,
-  id: 3,
-  expense_number: 'EXP-SUB0001',
-  approval_status: 'SUBMITTED',
-  submitted_at: '2024-01-02T00:00:00Z',
+  ...MOCK_DRAFT, id: 3, expense_number: 'EXP-SUB0001',
+  approval_status: 'SUBMITTED', submitted_at: '2024-01-02T00:00:00Z',
 };
-
 const MOCK_ADMIN_EXPENSE: AdminExpenseOut = {
-  ...MOCK_SUBMITTED,
-  total_paid: '0',
-  outstanding: '5000',
-  payment_status: 'NOT_PAID',
+  ...MOCK_SUBMITTED, total_paid: '0', outstanding: '5000', payment_status: 'NOT_PAID',
 };
+const MOCK_HISTORY: ApprovalEventOut[] = [{
+  id: 1, expense_id: 3, admin_id: 1, decision: 'RETURNED',
+  reason: 'Missing invoice', payment_mode: null, payment_amount: null,
+  created_at: '2024-01-03T00:00:00Z',
+}];
 
-const MOCK_HISTORY: ApprovalEventOut[] = [
-  {
-    id: 1,
-    expense_id: 3,
-    admin_id: 1,
-    decision: 'RETURNED',
-    reason: 'Missing invoice',
-    payment_mode: null,
-    payment_amount: null,
-    created_at: '2024-01-03T00:00:00Z',
-  },
-];
+// -- Render helpers ----------------------------------------------------------
+// Each provides exactly ONE MemoryRouter + AuthProvider.
+// Pass route path as the SECOND argument; pass route pattern as the THIRD argument
+// when the component uses useParams() (e.g., ':id', ':id/edit').
+// Never wrap the component in an additional MemoryRouter.
 
-function renderWithOperator(ui: React.ReactElement, path = '/') {
+function renderWithOperator(
+  ui: React.ReactElement,
+  path = '/',
+  routePattern?: string
+) {
   setMockToken();
   vi.spyOn(authApi, 'fetchCurrentUser').mockResolvedValue(MOCK_OPERATOR_USER);
+  const wrapped = routePattern ? (
+    <Routes>
+      <Route path={routePattern} element={ui} />
+    </Routes>
+  ) : ui;
   return render(
     <MemoryRouter initialEntries={[path]}>
-      <AuthProvider>{ui}</AuthProvider>
+      <AuthProvider>{wrapped}</AuthProvider>
     </MemoryRouter>
   );
 }
 
-function renderWithAdmin(ui: React.ReactElement, path = '/') {
+function renderWithAdmin(
+  ui: React.ReactElement,
+  path = '/',
+  routePattern?: string
+) {
   setMockToken();
   vi.spyOn(authApi, 'fetchCurrentUser').mockResolvedValue(MOCK_ADMIN_USER);
+  const wrapped = routePattern ? (
+    <Routes>
+      <Route path={routePattern} element={ui} />
+    </Routes>
+  ) : ui;
   return render(
     <MemoryRouter initialEntries={[path]}>
-      <AuthProvider>{ui}</AuthProvider>
+      <AuthProvider>{wrapped}</AuthProvider>
     </MemoryRouter>
   );
 }
@@ -146,25 +141,37 @@ afterEach(() => {
   sessionStorage.clear();
 });
 
-// ── 1. Expense form validation ─────────────────────────────────────────────────
+// -- 1. Expense form validation -----------------------------------------------
+// Wait condition uses getByRole('option', {name:/Alpha Site/}) because the
+// full option text 'ALP-001 - Alpha Site' does not match exact getByText.
 
-describe('ExpenseFormPage – validation', () => {
+describe('ExpenseFormPage - validation', () => {
   beforeEach(() => {
     vi.spyOn(siteApi, 'listSites').mockResolvedValue([MOCK_SITE]);
     vi.spyOn(supplierApi, 'listSuppliers').mockResolvedValue([MOCK_SUPPLIER]);
     vi.spyOn(categoryApi, 'listCategories').mockResolvedValue([MOCK_CATEGORY]);
   });
 
+  it('shows a reference-data error instead of remaining on the loading spinner', async () => {
+    vi.spyOn(siteApi, 'listSites').mockRejectedValue(new Error('Sites unavailable'));
+    renderWithOperator(<ExpenseFormPage />);
+    expect(await screen.findByText('Sites unavailable')).toBeInTheDocument();
+  });
+
   it('shows site error when no site selected', async () => {
     renderWithOperator(<ExpenseFormPage />);
-    await waitFor(() => screen.getByText('Alpha Site'));
+    await waitFor(() =>
+      expect(screen.getByRole('option', { name: /Alpha Site/ })).toBeInTheDocument()
+    );
     await userEvent.click(screen.getByText('Save as Draft'));
     expect(await screen.findByText('Site is required')).toBeInTheDocument();
   });
 
   it('shows supplier error when no supplier selected', async () => {
     renderWithOperator(<ExpenseFormPage />);
-    await waitFor(() => screen.getByText('Alpha Site'));
+    await waitFor(() =>
+      expect(screen.getByRole('option', { name: /Alpha Site/ })).toBeInTheDocument()
+    );
     await userEvent.selectOptions(screen.getByLabelText('Site'), '1');
     await userEvent.click(screen.getByText('Save as Draft'));
     expect(await screen.findByText('Supplier is required')).toBeInTheDocument();
@@ -172,7 +179,9 @@ describe('ExpenseFormPage – validation', () => {
 
   it('shows category error when no category selected', async () => {
     renderWithOperator(<ExpenseFormPage />);
-    await waitFor(() => screen.getByText('Alpha Site'));
+    await waitFor(() =>
+      expect(screen.getByRole('option', { name: /Alpha Site/ })).toBeInTheDocument()
+    );
     await userEvent.selectOptions(screen.getByLabelText('Site'), '1');
     await userEvent.selectOptions(screen.getByLabelText('Supplier'), '1');
     await userEvent.click(screen.getByText('Save as Draft'));
@@ -181,19 +190,22 @@ describe('ExpenseFormPage – validation', () => {
 
   it('shows item_name required error', async () => {
     renderWithOperator(<ExpenseFormPage />);
-    await waitFor(() => screen.getByText('Alpha Site'));
+    await waitFor(() =>
+      expect(screen.getByRole('option', { name: /Alpha Site/ })).toBeInTheDocument()
+    );
     await userEvent.selectOptions(screen.getByLabelText('Site'), '1');
     await userEvent.selectOptions(screen.getByLabelText('Supplier'), '1');
     await userEvent.selectOptions(screen.getByLabelText('Expense Category'), '1');
     await userEvent.click(screen.getByText('Save as Draft'));
-    // item_name required error appears
     const reqErrors = screen.getAllByText('Required');
     expect(reqErrors.length).toBeGreaterThan(0);
   });
 
   it('shows quantity > 0 validation error', async () => {
     renderWithOperator(<ExpenseFormPage />);
-    await waitFor(() => screen.getByText('Alpha Site'));
+    await waitFor(() =>
+      expect(screen.getByRole('option', { name: /Alpha Site/ })).toBeInTheDocument()
+    );
     await userEvent.selectOptions(screen.getByLabelText('Site'), '1');
     await userEvent.selectOptions(screen.getByLabelText('Supplier'), '1');
     await userEvent.selectOptions(screen.getByLabelText('Expense Category'), '1');
@@ -206,7 +218,9 @@ describe('ExpenseFormPage – validation', () => {
 
   it('shows unit_price >= 0 validation error', async () => {
     renderWithOperator(<ExpenseFormPage />);
-    await waitFor(() => screen.getByText('Alpha Site'));
+    await waitFor(() =>
+      expect(screen.getByRole('option', { name: /Alpha Site/ })).toBeInTheDocument()
+    );
     await userEvent.selectOptions(screen.getByLabelText('Site'), '1');
     await userEvent.selectOptions(screen.getByLabelText('Supplier'), '1');
     await userEvent.selectOptions(screen.getByLabelText('Expense Category'), '1');
@@ -223,11 +237,24 @@ describe('ExpenseFormPage – validation', () => {
     await userEvent.click(screen.getByText('Save as Draft'));
     expect(await screen.findByText('Must be ≥ 0')).toBeInTheDocument();
   });
+
+  it('rejects negative additional charges', async () => {
+    renderWithOperator(<ExpenseFormPage />);
+    await waitFor(() =>
+      expect(screen.getByRole('option', { name: /Alpha Site/ })).toBeInTheDocument()
+    );
+    const chargesInput = screen.getByLabelText('Additional Charges (₹)');
+    await userEvent.clear(chargesInput);
+    await userEvent.type(chargesInput, '-1');
+    await userEvent.click(screen.getByText('Save as Draft'));
+    expect(await screen.findByText('Must be ≥ 0', { selector: '#ef-addl-error' }))
+      .toBeInTheDocument();
+  });
 });
 
-// ── 2. Add / remove line items ─────────────────────────────────────────────────
+// -- 2. Add / remove line items -----------------------------------------------
 
-describe('ExpenseFormPage – line items', () => {
+describe('ExpenseFormPage - line items', () => {
   beforeEach(() => {
     vi.spyOn(siteApi, 'listSites').mockResolvedValue([MOCK_SITE]);
     vi.spyOn(supplierApi, 'listSuppliers').mockResolvedValue([MOCK_SUPPLIER]);
@@ -239,8 +266,7 @@ describe('ExpenseFormPage – line items', () => {
     await waitFor(() => screen.getByText('+ Add Item'));
     const before = screen.getAllByLabelText('Item name').length;
     await userEvent.click(screen.getByText('+ Add Item'));
-    const after = screen.getAllByLabelText('Item name').length;
-    expect(after).toBe(before + 1);
+    expect(screen.getAllByLabelText('Item name').length).toBe(before + 1);
   });
 
   it('removes a line item row (but keeps at least one)', async () => {
@@ -249,7 +275,6 @@ describe('ExpenseFormPage – line items', () => {
     await userEvent.click(screen.getByText('+ Add Item'));
     const rows = screen.getAllByLabelText('Remove line item');
     expect(rows.length).toBe(2);
-    // The first remove button should be enabled
     expect(rows[0]).not.toBeDisabled();
     await userEvent.click(rows[0]);
     expect(screen.getAllByLabelText('Remove line item').length).toBe(1);
@@ -258,14 +283,13 @@ describe('ExpenseFormPage – line items', () => {
   it('disables the remove button when only one row remains', async () => {
     renderWithOperator(<ExpenseFormPage />);
     await waitFor(() => screen.getByText('+ Add Item'));
-    const btn = screen.getByLabelText('Remove line item');
-    expect(btn).toBeDisabled();
+    expect(screen.getByLabelText('Remove line item')).toBeDisabled();
   });
 });
 
-// ── 3. API expense creation ────────────────────────────────────────────────────
+// -- 3. API expense creation --------------------------------------------------
 
-describe('ExpenseFormPage – create API call', () => {
+describe('ExpenseFormPage - create API call', () => {
   beforeEach(() => {
     vi.spyOn(siteApi, 'listSites').mockResolvedValue([MOCK_SITE]);
     vi.spyOn(supplierApi, 'listSuppliers').mockResolvedValue([MOCK_SUPPLIER]);
@@ -275,8 +299,9 @@ describe('ExpenseFormPage – create API call', () => {
   it('calls createExpense and navigates to detail on success', async () => {
     const createMock = vi.spyOn(expenseApi, 'createExpense').mockResolvedValue(MOCK_DRAFT);
     renderWithOperator(<ExpenseFormPage />);
-    await waitFor(() => screen.getByText('Alpha Site'));
-
+    await waitFor(() =>
+      expect(screen.getByRole('option', { name: /Alpha Site/ })).toBeInTheDocument()
+    );
     await userEvent.selectOptions(screen.getByLabelText('Site'), '1');
     await userEvent.selectOptions(screen.getByLabelText('Supplier'), '1');
     await userEvent.selectOptions(screen.getByLabelText('Expense Category'), '1');
@@ -290,7 +315,6 @@ describe('ExpenseFormPage – create API call', () => {
     const priceInputs = screen.getAllByLabelText('Unit price');
     await userEvent.clear(priceInputs[0]);
     await userEvent.type(priceInputs[0], '500');
-
     await userEvent.click(screen.getByText('Save as Draft'));
     await waitFor(() => expect(createMock).toHaveBeenCalledOnce());
   });
@@ -298,8 +322,9 @@ describe('ExpenseFormPage – create API call', () => {
   it('shows error when createExpense fails', async () => {
     vi.spyOn(expenseApi, 'createExpense').mockRejectedValue(new Error('Server error'));
     renderWithOperator(<ExpenseFormPage />);
-    await waitFor(() => screen.getByText('Alpha Site'));
-
+    await waitFor(() =>
+      expect(screen.getByRole('option', { name: /Alpha Site/ })).toBeInTheDocument()
+    );
     await userEvent.selectOptions(screen.getByLabelText('Site'), '1');
     await userEvent.selectOptions(screen.getByLabelText('Supplier'), '1');
     await userEvent.selectOptions(screen.getByLabelText('Expense Category'), '1');
@@ -313,15 +338,16 @@ describe('ExpenseFormPage – create API call', () => {
     const priceInputs = screen.getAllByLabelText('Unit price');
     await userEvent.clear(priceInputs[0]);
     await userEvent.type(priceInputs[0], '100');
-
     await userEvent.click(screen.getByText('Save as Draft'));
     expect(await screen.findByText('Server error')).toBeInTheDocument();
   });
 });
 
-// ── 4. Expense editing ─────────────────────────────────────────────────────────
+// -- 4. Expense editing -------------------------------------------------------
+// Pass path as second arg - no inner MemoryRouter needed.
+// ExpenseFormPage reads useParams() from the outer MemoryRouter.
 
-describe('ExpenseFormPage – edit mode', () => {
+describe('ExpenseFormPage - edit mode', () => {
   beforeEach(() => {
     vi.spyOn(siteApi, 'listSites').mockResolvedValue([MOCK_SITE]);
     vi.spyOn(supplierApi, 'listSuppliers').mockResolvedValue([MOCK_SUPPLIER]);
@@ -330,27 +356,22 @@ describe('ExpenseFormPage – edit mode', () => {
 
   it('prefills form with DRAFT expense data', async () => {
     vi.spyOn(expenseApi, 'getExpense').mockResolvedValue(MOCK_DRAFT);
-    renderWithOperator(
-      <MemoryRouter initialEntries={['/operator/my-expenses/1/edit']}>
-        <ExpenseFormPage />
-      </MemoryRouter>
-    );
+    renderWithOperator(<ExpenseFormPage />, '/operator/my-expenses/1/edit', '/operator/my-expenses/:id/edit');
     await waitFor(() => expect(screen.getByText('Save Changes')).toBeInTheDocument());
   });
 
   it('shows error when trying to edit SUBMITTED expense', async () => {
     vi.spyOn(expenseApi, 'getExpense').mockResolvedValue(MOCK_SUBMITTED);
-    renderWithOperator(<ExpenseFormPage />);
-    // After load, should show error about status
+    renderWithOperator(<ExpenseFormPage />, '/operator/my-expenses/3/edit', '/operator/my-expenses/:id/edit');
     await waitFor(() =>
       expect(screen.getByText(/Cannot edit an expense with status SUBMITTED/i)).toBeInTheDocument()
     );
   });
 });
 
-// ── 5. Returned expense display ────────────────────────────────────────────────
+// -- 5. Returned expense display ----------------------------------------------
 
-describe('ExpenseDetailPage – returned expense', () => {
+describe('ExpenseDetailPage - returned expense', () => {
   beforeEach(() => {
     vi.spyOn(supplierApi, 'listSuppliers').mockResolvedValue([MOCK_SUPPLIER]);
     vi.spyOn(categoryApi, 'listCategories').mockResolvedValue([MOCK_CATEGORY]);
@@ -359,20 +380,16 @@ describe('ExpenseDetailPage – returned expense', () => {
 
   it('shows returned for correction banner', async () => {
     vi.spyOn(expenseApi, 'getExpense').mockResolvedValue(MOCK_RETURNED);
-    renderWithOperator(
-      <MemoryRouter initialEntries={['/operator/my-expenses/2']}>
-        <ExpenseDetailPage />
-      </MemoryRouter>
-    );
+    renderWithOperator(<ExpenseDetailPage />, '/operator/my-expenses/2', '/operator/my-expenses/:id');
     await waitFor(() =>
       expect(screen.getByText(/Returned for correction/i)).toBeInTheDocument()
     );
   });
 });
 
-// ── 6. Submitted expense cannot be edited ─────────────────────────────────────
+// -- 6. Submitted expense cannot be edited ------------------------------------
 
-describe('ExpenseDetailPage – submitted expense', () => {
+describe('ExpenseDetailPage - submitted expense', () => {
   beforeEach(() => {
     vi.spyOn(supplierApi, 'listSuppliers').mockResolvedValue([MOCK_SUPPLIER]);
     vi.spyOn(categoryApi, 'listCategories').mockResolvedValue([MOCK_CATEGORY]);
@@ -381,19 +398,15 @@ describe('ExpenseDetailPage – submitted expense', () => {
 
   it('does not show Edit button for SUBMITTED expense', async () => {
     vi.spyOn(expenseApi, 'getExpense').mockResolvedValue(MOCK_SUBMITTED);
-    renderWithOperator(
-      <MemoryRouter initialEntries={['/operator/my-expenses/3']}>
-        <ExpenseDetailPage />
-      </MemoryRouter>
-    );
+    renderWithOperator(<ExpenseDetailPage />, '/operator/my-expenses/3', '/operator/my-expenses/:id');
     await waitFor(() => screen.getByText('EXP-SUB0001'));
     expect(screen.queryByText('Edit')).not.toBeInTheDocument();
   });
 });
 
-// ── 7. Invoice file validation ─────────────────────────────────────────────────
+// -- 7. Invoice file validation -----------------------------------------------
 
-describe('ExpenseDetailPage – invoice file validation', () => {
+describe('ExpenseDetailPage - invoice file validation', () => {
   beforeEach(() => {
     vi.spyOn(expenseApi, 'getExpense').mockResolvedValue(MOCK_DRAFT);
     vi.spyOn(supplierApi, 'listSuppliers').mockResolvedValue([MOCK_SUPPLIER]);
@@ -402,42 +415,33 @@ describe('ExpenseDetailPage – invoice file validation', () => {
   });
 
   it('shows error for disallowed file type', async () => {
-    renderWithOperator(
-      <MemoryRouter initialEntries={['/operator/my-expenses/1']}>
-        <ExpenseDetailPage />
-      </MemoryRouter>
-    );
+    renderWithOperator(<ExpenseDetailPage />, '/operator/my-expenses/1', '/operator/my-expenses/:id');
     await waitFor(() => screen.getByTestId('file-input'));
-    const input = screen.getByTestId('file-input');
-    const badFile = new File(['content'], 'doc.docx', { type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document' });
-    fireEvent.change(input, { target: { files: [badFile] } });
+    const badFile = new File(['content'], 'doc.docx', {
+      type: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+    });
+    fireEvent.change(screen.getByTestId('file-input'), { target: { files: [badFile] } });
     await waitFor(() =>
       expect(screen.getByText(/only pdf, jpeg and png/i)).toBeInTheDocument()
     );
   });
 
   it('shows error for oversized file', async () => {
-    renderWithOperator(
-      <MemoryRouter initialEntries={['/operator/my-expenses/1']}>
-        <ExpenseDetailPage />
-      </MemoryRouter>
-    );
+    renderWithOperator(<ExpenseDetailPage />, '/operator/my-expenses/1', '/operator/my-expenses/:id');
     await waitFor(() => screen.getByTestId('file-input'));
-    const input = screen.getByTestId('file-input');
-    // Create a file larger than 5 MB
     const bigContent = new Uint8Array(5 * 1024 * 1024 + 1);
     const bigFile = new File([bigContent], 'big.pdf', { type: 'application/pdf' });
     Object.defineProperty(bigFile, 'size', { value: 5 * 1024 * 1024 + 1 });
-    fireEvent.change(input, { target: { files: [bigFile] } });
+    fireEvent.change(screen.getByTestId('file-input'), { target: { files: [bigFile] } });
     await waitFor(() =>
       expect(screen.getByText(/5 mb/i)).toBeInTheDocument()
     );
   });
 });
 
-// ── 8. Invoice upload failure ──────────────────────────────────────────────────
+// -- 8. Invoice upload failure ------------------------------------------------
 
-describe('ExpenseDetailPage – upload failure', () => {
+describe('ExpenseDetailPage - upload failure', () => {
   beforeEach(() => {
     vi.spyOn(expenseApi, 'getExpense').mockResolvedValue(MOCK_DRAFT);
     vi.spyOn(supplierApi, 'listSuppliers').mockResolvedValue([MOCK_SUPPLIER]);
@@ -447,36 +451,26 @@ describe('ExpenseDetailPage – upload failure', () => {
 
   it('shows upload error message on failure', async () => {
     vi.spyOn(expenseApi, 'uploadAttachment').mockRejectedValue(new Error('Upload error'));
-    renderWithOperator(
-      <MemoryRouter initialEntries={['/operator/my-expenses/1']}>
-        <ExpenseDetailPage />
-      </MemoryRouter>
-    );
+    renderWithOperator(<ExpenseDetailPage />, '/operator/my-expenses/1', '/operator/my-expenses/:id');
     await waitFor(() => screen.getByTestId('file-input'));
-    const input = screen.getByTestId('file-input');
     const file = new File(['data'], 'invoice.pdf', { type: 'application/pdf' });
-    fireEvent.change(input, { target: { files: [file] } });
+    fireEvent.change(screen.getByTestId('file-input'), { target: { files: [file] } });
     await waitFor(() =>
       expect(screen.getByText('Upload error')).toBeInTheDocument()
     );
   });
 });
 
-// ── 9. Invoice download ────────────────────────────────────────────────────────
+// -- 9. Invoice download -----------------------------------------------------
 
-describe('ExpenseDetailPage – download', () => {
+describe('ExpenseDetailPage - download', () => {
   const expenseWithAttachment: OperatorExpenseOut = {
     ...MOCK_DRAFT,
-    attachments: [
-      {
-        id: 10,
-        expense_id: 1,
-        original_filename: 'invoice.pdf',
-        mime_type: 'application/pdf',
-        file_size_bytes: 1024,
-        uploaded_at: '2024-01-02T00:00:00Z',
-      },
-    ],
+    attachments: [{
+      id: 10, expense_id: 1, original_filename: 'invoice.pdf',
+      mime_type: 'application/pdf', file_size_bytes: 1024,
+      uploaded_at: '2024-01-02T00:00:00Z',
+    }],
   };
 
   beforeEach(() => {
@@ -488,11 +482,7 @@ describe('ExpenseDetailPage – download', () => {
 
   it('calls downloadAttachment when Download is clicked', async () => {
     const downloadMock = vi.spyOn(expenseApi, 'downloadAttachment').mockResolvedValue(undefined);
-    renderWithOperator(
-      <MemoryRouter initialEntries={['/operator/my-expenses/1']}>
-        <ExpenseDetailPage />
-      </MemoryRouter>
-    );
+    renderWithOperator(<ExpenseDetailPage />, '/operator/my-expenses/1', '/operator/my-expenses/:id');
     await waitFor(() => screen.getByText('invoice.pdf'));
     await userEvent.click(screen.getByText('Download'));
     await waitFor(() => expect(downloadMock).toHaveBeenCalledWith(10));
@@ -500,20 +490,16 @@ describe('ExpenseDetailPage – download', () => {
 
   it('shows error on download failure', async () => {
     vi.spyOn(expenseApi, 'downloadAttachment').mockRejectedValue(new Error('Download failed'));
-    renderWithOperator(
-      <MemoryRouter initialEntries={['/operator/my-expenses/1']}>
-        <ExpenseDetailPage />
-      </MemoryRouter>
-    );
+    renderWithOperator(<ExpenseDetailPage />, '/operator/my-expenses/1', '/operator/my-expenses/:id');
     await waitFor(() => screen.getByText('invoice.pdf'));
     await userEvent.click(screen.getByText('Download'));
     await waitFor(() => expect(screen.getByText('Download failed')).toBeInTheDocument());
   });
 });
 
-// ── 10. Expense submission ─────────────────────────────────────────────────────
+// -- 10. Expense submission ---------------------------------------------------
 
-describe('ExpenseDetailPage – submission', () => {
+describe('ExpenseDetailPage - submission', () => {
   beforeEach(() => {
     vi.spyOn(expenseApi, 'getExpense').mockResolvedValue(MOCK_DRAFT);
     vi.spyOn(supplierApi, 'listSuppliers').mockResolvedValue([MOCK_SUPPLIER]);
@@ -522,30 +508,18 @@ describe('ExpenseDetailPage – submission', () => {
   });
 
   it('shows submit confirmation dialog', async () => {
-    renderWithOperator(
-      <MemoryRouter initialEntries={['/operator/my-expenses/1']}>
-        <ExpenseDetailPage />
-      </MemoryRouter>
-    );
+    renderWithOperator(<ExpenseDetailPage />, '/operator/my-expenses/1', '/operator/my-expenses/:id');
     await waitFor(() => screen.getByText('Submit for Approval'));
     await userEvent.click(screen.getByText('Submit for Approval'));
     expect(await screen.findByText('Submit Expense')).toBeInTheDocument();
   });
 
   it('calls submitExpense and shows success message', async () => {
-    const submitMock = vi
-      .spyOn(expenseApi, 'submitExpense')
-      .mockResolvedValue(MOCK_SUBMITTED);
-    // After submission, getExpense returns the submitted version
+    const submitMock = vi.spyOn(expenseApi, 'submitExpense').mockResolvedValue(MOCK_SUBMITTED);
     vi.spyOn(expenseApi, 'getExpense')
       .mockResolvedValueOnce(MOCK_DRAFT)
       .mockResolvedValueOnce(MOCK_SUBMITTED);
-
-    renderWithOperator(
-      <MemoryRouter initialEntries={['/operator/my-expenses/1']}>
-        <ExpenseDetailPage />
-      </MemoryRouter>
-    );
+    renderWithOperator(<ExpenseDetailPage />, '/operator/my-expenses/1', '/operator/my-expenses/:id');
     await waitFor(() => screen.getByText('Submit for Approval'));
     await userEvent.click(screen.getByText('Submit for Approval'));
     await waitFor(() => screen.getByText('Submit Expense'));
@@ -557,9 +531,9 @@ describe('ExpenseDetailPage – submission', () => {
   });
 });
 
-// ── 11. Operator cannot access another user's expense ─────────────────────────
+// -- 11. Operator cannot access another user's expense ------------------------
 
-describe('ExpenseDetailPage – access control', () => {
+describe('ExpenseDetailPage - access control', () => {
   beforeEach(() => {
     vi.spyOn(supplierApi, 'listSuppliers').mockResolvedValue([MOCK_SUPPLIER]);
     vi.spyOn(categoryApi, 'listCategories').mockResolvedValue([MOCK_CATEGORY]);
@@ -568,18 +542,14 @@ describe('ExpenseDetailPage – access control', () => {
 
   it('shows error when API returns 403', async () => {
     vi.spyOn(expenseApi, 'getExpense').mockRejectedValue(new Error('Access denied'));
-    renderWithOperator(
-      <MemoryRouter initialEntries={['/operator/my-expenses/999']}>
-        <ExpenseDetailPage />
-      </MemoryRouter>
-    );
+    renderWithOperator(<ExpenseDetailPage />, '/operator/my-expenses/999', '/operator/my-expenses/:id');
     await waitFor(() =>
       expect(screen.getByText('Access denied')).toBeInTheDocument()
     );
   });
 });
 
-// ── 12. Admin pending queue ────────────────────────────────────────────────────
+// -- 12. Admin pending queue --------------------------------------------------
 
 describe('AdminPendingPage', () => {
   it('shows pending expenses in table', async () => {
@@ -607,9 +577,11 @@ describe('AdminPendingPage', () => {
   });
 });
 
-// ── 13. Admin approve ──────────────────────────────────────────────────────────
+// -- 13. Admin approve --------------------------------------------------------
+// AdminExpenseReviewPage also loads payments for APPROVED expenses.
+// MOCK_ADMIN_EXPENSE.approval_status is 'SUBMITTED' so listPayments is NOT called.
 
-describe('AdminExpenseReviewPage – approve', () => {
+describe('AdminExpenseReviewPage - approve', () => {
   beforeEach(() => {
     vi.spyOn(expenseApi, 'getAdminExpense').mockResolvedValue(MOCK_ADMIN_EXPENSE);
     vi.spyOn(expenseApi, 'getApprovalHistory').mockResolvedValue([]);
@@ -628,31 +600,25 @@ describe('AdminExpenseReviewPage – approve', () => {
       .mockResolvedValueOnce(MOCK_ADMIN_EXPENSE)
       .mockResolvedValueOnce({ ...MOCK_ADMIN_EXPENSE, approval_status: 'APPROVED' });
 
-    renderWithAdmin(
-      <MemoryRouter initialEntries={['/admin/approvals/3']}>
-        <AdminExpenseReviewPage />
-      </MemoryRouter>
-    );
+    renderWithAdmin(<AdminExpenseReviewPage />, '/admin/approvals/3', '/admin/approvals/:id');
     await waitFor(() => screen.getByText('Approve'));
     await userEvent.click(screen.getByText('Approve'));
-    // Confirm dialog
     await waitFor(() => screen.getByText('Approve Expense'));
-    const confirmBtn = screen.getAllByText('Approve').find(
-      (btn) => btn.closest('[role="dialog"]')
-    );
-    if (confirmBtn) await userEvent.click(confirmBtn);
-    else await userEvent.click(screen.getAllByText('Approve')[1]);
+    // The last Approve button is in the modal footer
+    const btns = screen.getAllByText('Approve');
+    await userEvent.click(btns[btns.length - 1]);
 
-    await waitFor(() => expect(approveMock).toHaveBeenCalledWith(3));
+    // approveExpense is called with (id, null) - no initial payment
+    await waitFor(() => expect(approveMock).toHaveBeenCalledWith(3, null));
     await waitFor(() =>
       expect(screen.getByText(/approved successfully/i)).toBeInTheDocument()
     );
   });
 });
 
-// ── 14. Return requires a reason ───────────────────────────────────────────────
+// -- 14. Return requires a reason ---------------------------------------------
 
-describe('AdminExpenseReviewPage – return reason', () => {
+describe('AdminExpenseReviewPage - return reason', () => {
   beforeEach(() => {
     vi.spyOn(expenseApi, 'getAdminExpense').mockResolvedValue(MOCK_ADMIN_EXPENSE);
     vi.spyOn(expenseApi, 'getApprovalHistory').mockResolvedValue([]);
@@ -663,11 +629,7 @@ describe('AdminExpenseReviewPage – return reason', () => {
   });
 
   it('shows error if return reason is empty', async () => {
-    renderWithAdmin(
-      <MemoryRouter initialEntries={['/admin/approvals/3']}>
-        <AdminExpenseReviewPage />
-      </MemoryRouter>
-    );
+    renderWithAdmin(<AdminExpenseReviewPage />, '/admin/approvals/3', '/admin/approvals/:id');
     await waitFor(() => screen.getByText('Return'));
     await userEvent.click(screen.getByText('Return'));
     await waitFor(() => screen.getByText('Return Expense'));
@@ -683,12 +645,7 @@ describe('AdminExpenseReviewPage – return reason', () => {
     vi.spyOn(expenseApi, 'getAdminExpense')
       .mockResolvedValueOnce(MOCK_ADMIN_EXPENSE)
       .mockResolvedValueOnce({ ...MOCK_ADMIN_EXPENSE, approval_status: 'RETURNED' });
-
-    renderWithAdmin(
-      <MemoryRouter initialEntries={['/admin/approvals/3']}>
-        <AdminExpenseReviewPage />
-      </MemoryRouter>
-    );
+    renderWithAdmin(<AdminExpenseReviewPage />, '/admin/approvals/3', '/admin/approvals/:id');
     await waitFor(() => screen.getByText('Return'));
     await userEvent.click(screen.getByText('Return'));
     await waitFor(() => screen.getByText('Return Expense'));
@@ -701,9 +658,9 @@ describe('AdminExpenseReviewPage – return reason', () => {
   });
 });
 
-// ── 15. Reject requires a reason ───────────────────────────────────────────────
+// -- 15. Reject requires a reason ---------------------------------------------
 
-describe('AdminExpenseReviewPage – reject reason', () => {
+describe('AdminExpenseReviewPage - reject reason', () => {
   beforeEach(() => {
     vi.spyOn(expenseApi, 'getAdminExpense').mockResolvedValue(MOCK_ADMIN_EXPENSE);
     vi.spyOn(expenseApi, 'getApprovalHistory').mockResolvedValue([]);
@@ -713,12 +670,73 @@ describe('AdminExpenseReviewPage – reject reason', () => {
     vi.spyOn(userApi, 'listUsers').mockResolvedValue([MOCK_ADMIN_USER]);
   });
 
+  describe('AdminPaymentsPage - payment proof uploads', () => {
+    beforeEach(() => {
+      vi.spyOn(expenseApi, 'getAdminExpense').mockResolvedValue({
+        ...MOCK_ADMIN_EXPENSE,
+        approval_status: 'APPROVED',
+      });
+      vi.spyOn(siteApi, 'listSites').mockResolvedValue([MOCK_SITE]);
+      vi.spyOn(supplierApi, 'listSuppliers').mockResolvedValue([MOCK_SUPPLIER]);
+      vi.spyOn(paymentApi, 'listPayments').mockResolvedValue([{
+        id: 8,
+        expense_id: 3,
+        recorded_by: 1,
+        amount: '100',
+        payment_date: '2024-01-02',
+        payment_mode: 'CASH',
+        reference_number: null,
+        remarks: null,
+        created_at: '2024-01-02T00:00:00Z',
+      }]);
+    });
+
+    it('keeps the previous file cleared after an invalid replacement is selected', async () => {
+      vi.spyOn(paymentApi, 'listPaymentProofs').mockResolvedValue([{
+        id: 10,
+        expense_id: 3,
+        original_filename: 'proof.pdf',
+        mime_type: 'application/pdf',
+        file_size_bytes: 4,
+        uploaded_at: '2024-01-02T00:00:00Z',
+      }]);
+      renderWithAdmin(
+        <AdminPaymentsPage />,
+        '/admin/payments/3',
+        '/admin/payments/:expenseId'
+      );
+      expect(await screen.findByText('proof.pdf')).toBeInTheDocument();
+      await userEvent.click(screen.getByText('+ Upload'));
+
+      const fileInput = screen.getByTestId('payment-proof-file-input');
+      fireEvent.change(fileInput, {
+        target: { files: [new File(['valid'], 'proof.pdf', { type: 'application/pdf' })] },
+      });
+      expect(screen.getByText(/Selected: proof\.pdf/)).toBeInTheDocument();
+
+      const oversizedFile = new File(['x'], 'large.pdf', { type: 'application/pdf' });
+      Object.defineProperty(oversizedFile, 'size', { value: 5 * 1024 * 1024 + 1 });
+      fireEvent.change(fileInput, { target: { files: [oversizedFile] } });
+
+      expect(await screen.findByText('File must not exceed 5 MB.')).toBeInTheDocument();
+      expect(screen.queryByText(/Selected: proof\.pdf/)).not.toBeInTheDocument();
+      expect(screen.getByRole('button', { name: 'Upload Proof' })).toBeDisabled();
+    });
+
+    it('shows payment proof lookup failures instead of reporting no files', async () => {
+      vi.spyOn(paymentApi, 'listPaymentProofs').mockRejectedValue(new Error('Proof service unavailable'));
+      renderWithAdmin(
+        <AdminPaymentsPage />,
+        '/admin/payments/3',
+        '/admin/payments/:expenseId'
+      );
+      expect(await screen.findByText(/Could not load proof files: Proof service unavailable/))
+        .toBeInTheDocument();
+    });
+  });
+
   it('shows error if reject reason is empty', async () => {
-    renderWithAdmin(
-      <MemoryRouter initialEntries={['/admin/approvals/3']}>
-        <AdminExpenseReviewPage />
-      </MemoryRouter>
-    );
+    renderWithAdmin(<AdminExpenseReviewPage />, '/admin/approvals/3', '/admin/approvals/:id');
     await waitFor(() => screen.getByText('Reject'));
     await userEvent.click(screen.getByText('Reject'));
     await waitFor(() => screen.getByText('Reject Expense'));
@@ -734,12 +752,7 @@ describe('AdminExpenseReviewPage – reject reason', () => {
     vi.spyOn(expenseApi, 'getAdminExpense')
       .mockResolvedValueOnce(MOCK_ADMIN_EXPENSE)
       .mockResolvedValueOnce({ ...MOCK_ADMIN_EXPENSE, approval_status: 'REJECTED' });
-
-    renderWithAdmin(
-      <MemoryRouter initialEntries={['/admin/approvals/3']}>
-        <AdminExpenseReviewPage />
-      </MemoryRouter>
-    );
+    renderWithAdmin(<AdminExpenseReviewPage />, '/admin/approvals/3', '/admin/approvals/:id');
     await waitFor(() => screen.getByText('Reject'));
     await userEvent.click(screen.getByText('Reject'));
     await waitFor(() => screen.getByText('Reject Expense'));
@@ -752,9 +765,9 @@ describe('AdminExpenseReviewPage – reject reason', () => {
   });
 });
 
-// ── 16. Approval history ───────────────────────────────────────────────────────
+// -- 16. Approval history -----------------------------------------------------
 
-describe('AdminExpenseReviewPage – approval history', () => {
+describe('AdminExpenseReviewPage - approval history', () => {
   beforeEach(() => {
     vi.spyOn(expenseApi, 'getAdminExpense').mockResolvedValue(MOCK_ADMIN_EXPENSE);
     vi.spyOn(expenseApi, 'getApprovalHistory').mockResolvedValue(MOCK_HISTORY);
@@ -765,11 +778,7 @@ describe('AdminExpenseReviewPage – approval history', () => {
   });
 
   it('shows approval history events', async () => {
-    renderWithAdmin(
-      <MemoryRouter initialEntries={['/admin/approvals/3']}>
-        <AdminExpenseReviewPage />
-      </MemoryRouter>
-    );
+    renderWithAdmin(<AdminExpenseReviewPage />, '/admin/approvals/3', '/admin/approvals/:id');
     await waitFor(() =>
       expect(screen.getByText('Missing invoice')).toBeInTheDocument()
     );
@@ -777,9 +786,9 @@ describe('AdminExpenseReviewPage – approval history', () => {
   });
 });
 
-// ── 17. Operator cannot access admin approval pages ────────────────────────────
+// -- 17. Operator cannot access admin approval pages --------------------------
 
-describe('Access control – operator cannot access admin approvals', () => {
+describe('Access control - operator cannot access admin approvals', () => {
   it('RequireRole blocks SITE_OPERATOR from admin-only page', () => {
     setMockToken();
     vi.spyOn(authApi, 'fetchCurrentUser').mockResolvedValue(MOCK_OPERATOR_USER);
@@ -795,18 +804,15 @@ describe('Access control – operator cannot access admin approvals', () => {
         </AuthProvider>
       </MemoryRouter>
     );
-    // Should redirect, not render admin content
     expect(screen.queryByText('Admin only')).not.toBeInTheDocument();
   });
 });
 
-// ── 18. Operator response excludes payment information ─────────────────────────
+// -- 18. Operator response excludes payment information -----------------------
 
-describe('OperatorExpenseOut – no payment fields', () => {
+describe('OperatorExpenseOut - no payment fields', () => {
   it('OperatorExpenseOut type does not include payment fields', () => {
     const expense: OperatorExpenseOut = MOCK_DRAFT;
-    // TypeScript would error at compile time if these existed on the type,
-    // but we can verify at runtime too.
     const e = expense as unknown as Record<string, unknown>;
     expect(e['total_paid']).toBeUndefined();
     expect(e['outstanding']).toBeUndefined();

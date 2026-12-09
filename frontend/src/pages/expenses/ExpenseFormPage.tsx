@@ -82,13 +82,14 @@ export function ExpenseFormPage() {
 
   // ── existing expense data (edit mode) ───────────────────────────────────────
   const [existingExpense, setExistingExpense] = useState<OperatorExpenseOut | null>(null);
-  const [expenseLoading, setExpenseLoading] = useState(isEdit);
+  const [loadedExpenseId, setLoadedExpenseId] = useState<string | null>(null);
   const [expenseError, setExpenseError] = useState<string | null>(null);
 
   // ── form-level errors ───────────────────────────────────────────────────────
   const [errSite, setErrSite] = useState('');
   const [errSupplier, setErrSupplier] = useState('');
   const [errCategory, setErrCategory] = useState('');
+  const [errAdditionalCharges, setErrAdditionalCharges] = useState('');
 
   // ── submit state ────────────────────────────────────────────────────────────
   const [submitting, setSubmitting] = useState(false);
@@ -96,26 +97,31 @@ export function ExpenseFormPage() {
 
   // ── load reference data ─────────────────────────────────────────────────────
   useEffect(() => {
-    setRefLoading(true);
+    let cancelled = false;
     Promise.all([listSites(), listSuppliers(), listCategories()])
       .then(([s, sup, cat]) => {
+        if (cancelled) return;
         setSites(s.filter((x) => x.is_active));
         setSuppliers(sup.filter((x) => x.is_active));
         setCategories(cat.filter((x) => x.is_active));
         setRefLoading(false);
       })
       .catch((err: unknown) => {
+        if (cancelled) return;
         setRefError(err instanceof Error ? err.message : 'Failed to load form data');
         setRefLoading(false);
       });
+    return () => { cancelled = true; };
   }, []);
 
   // ── load existing expense (edit mode) ──────────────────────────────────────
   useEffect(() => {
-    if (!isEdit || !id) return;
-    setExpenseLoading(true);
+    if (!isEdit || !id || !Number.isSafeInteger(Number(id)) || Number(id) <= 0) return;
+    let cancelled = false;
     getExpense(Number(id))
       .then((expense) => {
+        if (cancelled) return;
+        setExpenseError(null);
         if (
           expense.approval_status !== 'DRAFT' &&
           expense.approval_status !== 'RETURNED'
@@ -123,7 +129,6 @@ export function ExpenseFormPage() {
           setExpenseError(
             `Cannot edit an expense with status ${expense.approval_status}.`
           );
-          setExpenseLoading(false);
           return;
         }
         setExistingExpense(expense);
@@ -145,12 +150,15 @@ export function ExpenseFormPage() {
               }))
             : [newLineItem()]
         );
-        setExpenseLoading(false);
       })
       .catch((err: unknown) => {
+        if (cancelled) return;
         setExpenseError(err instanceof Error ? err.message : 'Failed to load expense');
-        setExpenseLoading(false);
+      })
+      .finally(() => {
+        if (!cancelled) setLoadedExpenseId(id);
       });
+    return () => { cancelled = true; };
   }, [isEdit, id]);
 
   // ── line item helpers ───────────────────────────────────────────────────────
@@ -173,34 +181,30 @@ export function ExpenseFormPage() {
 
   // ── validation ──────────────────────────────────────────────────────────────
   function validateItems(): boolean {
-    let valid = true;
-    setItems((prev) =>
-      prev.map((it) => {
-        const updated = { ...it };
-        updated.err_item_name = it.item_name.trim() ? undefined : 'Required';
-        updated.err_unit = it.unit.trim() ? undefined : 'Required';
-        const qty = Number(it.quantity);
-        updated.err_quantity =
-          it.quantity.trim() && !isNaN(qty) && qty > 0
+    const validatedItems = items.map((item) => {
+      const quantity = Number(item.quantity);
+      const unitPrice = Number(item.unit_price);
+      return {
+        ...item,
+        err_item_name: item.item_name.trim() ? undefined : 'Required',
+        err_unit: item.unit.trim() ? undefined : 'Required',
+        err_quantity:
+          item.quantity.trim() && Number.isFinite(quantity) && quantity > 0
             ? undefined
-            : 'Must be > 0';
-        const price = Number(it.unit_price);
-        updated.err_unit_price =
-          it.unit_price.trim() && !isNaN(price) && price >= 0
+            : 'Must be > 0',
+        err_unit_price:
+          item.unit_price.trim() && Number.isFinite(unitPrice) && unitPrice >= 0
             ? undefined
-            : 'Must be ≥ 0';
-        if (
-          updated.err_item_name ||
-          updated.err_unit ||
-          updated.err_quantity ||
-          updated.err_unit_price
-        ) {
-          valid = false;
-        }
-        return updated;
-      })
+            : 'Must be ≥ 0',
+      };
+    });
+    setItems(validatedItems);
+    return validatedItems.every((item) =>
+      !item.err_item_name &&
+      !item.err_unit &&
+      !item.err_quantity &&
+      !item.err_unit_price
     );
-    return valid;
   }
 
   function validate(): boolean {
@@ -208,6 +212,13 @@ export function ExpenseFormPage() {
     if (!siteId) { setErrSite('Site is required'); valid = false; } else setErrSite('');
     if (!supplierId) { setErrSupplier('Supplier is required'); valid = false; } else setErrSupplier('');
     if (!categoryId) { setErrCategory('Category is required'); valid = false; } else setErrCategory('');
+    const charges = Number(additionalCharges);
+    if (additionalCharges.trim() && (!Number.isFinite(charges) || charges < 0)) {
+      setErrAdditionalCharges('Must be ≥ 0');
+      valid = false;
+    } else {
+      setErrAdditionalCharges('');
+    }
     if (!validateItems()) valid = false;
     return valid;
   }
@@ -233,7 +244,7 @@ export function ExpenseFormPage() {
           invoice_date: invoiceDate || null,
           supplier_invoice_number: supplierInvoiceNumber.trim() || null,
           notes: notes.trim() || null,
-          additional_charges: additionalCharges,
+          additional_charges: additionalCharges.trim() || '0',
           items: itemPayload,
         });
         navigate(`/operator/my-expenses/${id}`);
@@ -245,7 +256,7 @@ export function ExpenseFormPage() {
           invoice_date: invoiceDate || null,
           supplier_invoice_number: supplierInvoiceNumber.trim() || null,
           notes: notes.trim() || null,
-          additional_charges: additionalCharges,
+          additional_charges: additionalCharges.trim() || '0',
           items: itemPayload,
         });
         navigate(`/operator/my-expenses/${created.id}`);
@@ -258,7 +269,13 @@ export function ExpenseFormPage() {
   }
 
   // ── loading / error states ──────────────────────────────────────────────────
-  if (refLoading || expenseLoading) {
+  const invalidExpenseId =
+    isEdit && (!id || !Number.isSafeInteger(Number(id)) || Number(id) <= 0);
+  if (invalidExpenseId) {
+    return <ErrorBanner message='Invalid expense ID.' />;
+  }
+
+  if (refLoading || (isEdit && loadedExpenseId !== id)) {
     return (
       <div style={{ display: 'flex', justifyContent: 'center', padding: '4rem' }}>
         <Spinner size={40} />
@@ -385,14 +402,17 @@ export function ExpenseFormPage() {
               </FormField>
 
               {/* Additional charges */}
-              <FormField id='ef-addl' label='Additional Charges (₹)'>
+              <FormField id='ef-addl' label='Additional Charges (₹)' error={errAdditionalCharges}>
                 <input
                   className='form-input'
                   type='number'
                   min='0'
                   step='0.01'
                   value={additionalCharges}
-                  onChange={(e) => setAdditionalCharges(e.target.value)}
+                  onChange={(e) => {
+                    setAdditionalCharges(e.target.value);
+                    setErrAdditionalCharges('');
+                  }}
                 />
               </FormField>
             </div>
