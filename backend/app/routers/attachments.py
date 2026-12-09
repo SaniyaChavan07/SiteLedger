@@ -18,8 +18,13 @@ UPLOAD_DIR = Path(__file__).resolve().parents[2] / "uploads"
 UPLOAD_DIR.mkdir(exist_ok=True)
 
 MAX_FILE_BYTES = 5 * 1024 * 1024  # 5 MB
-ALLOWED_MIME = {"application/pdf", "image/jpeg", "image/png"}
-ALLOWED_EXT = {".pdf", ".jpg", ".jpeg", ".png"}
+MIME_BY_EXT = {
+    ".pdf": "application/pdf",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".png": "image/png",
+}
+ALLOWED_EXT = set(MIME_BY_EXT)
 
 
 @router.post(
@@ -71,8 +76,11 @@ async def upload_attachment(
 
     # Validate MIME from content-type header (best-effort)
     mime = file.content_type or ""
-    if mime and mime not in ALLOWED_MIME:
-        raise HTTPException(status_code=400, detail="File content type not allowed")
+    if mime and mime != MIME_BY_EXT[ext]:
+        raise HTTPException(
+            status_code=400,
+            detail="File content type does not match file extension",
+        )
 
     # Generate a safe storage name — never use the original filename as path
     storage_name = f"{uuid.uuid4().hex}{ext}"

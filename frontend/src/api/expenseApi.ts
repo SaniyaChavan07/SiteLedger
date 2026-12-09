@@ -1,0 +1,174 @@
+/**
+ * Expense API — covers expense CRUD, submission, approval workflow,
+ * attachment upload/download, and approval history.
+ *
+ * All endpoints use the centralized apiFetch client which injects the
+ * Bearer token automatically.  File uploads use a separate helper that
+ * sends multipart/form-data WITHOUT the Content-Type header so the
+ * browser can set the boundary.
+ */
+
+import { apiFetch, getToken } from './apiClient';
+import type {
+  OperatorExpenseOut,
+  AdminExpenseOut,
+  ExpenseCreate,
+  ExpenseUpdate,
+  AttachmentOut,
+  ApprovalEventOut,
+  InitialPaymentIn,
+} from '../types/expenses';
+
+const BASE = '/api/v1/expenses';
+
+// ── Operator-scoped expense calls ────────────────────────────────────────────
+
+/** List expenses; the response shape depends on the authenticated user's role. */
+export function listExpenses<T extends OperatorExpenseOut = OperatorExpenseOut>(): Promise<T[]> {
+  return apiFetch<T[]>(BASE);
+}
+
+/** Get a single expense by ID.  Returns operator or admin view depending on role. */
+export function getExpense(id: number): Promise<OperatorExpenseOut> {
+  return apiFetch<OperatorExpenseOut>(`${BASE}/${id}`);
+}
+
+/** Create a new expense (always starts as DRAFT). */
+export function createExpense(payload: ExpenseCreate): Promise<OperatorExpenseOut> {
+  return apiFetch<OperatorExpenseOut>(BASE, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+/** Update a DRAFT or RETURNED expense. */
+export function updateExpense(id: number, payload: ExpenseUpdate): Promise<OperatorExpenseOut> {
+  return apiFetch<OperatorExpenseOut>(`${BASE}/${id}`, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+}
+
+/** Submit a DRAFT or RETURNED expense for admin review. */
+export function submitExpense(id: number): Promise<OperatorExpenseOut> {
+  return apiFetch<OperatorExpenseOut>(`${BASE}/${id}/submit`, { method: 'POST' });
+}
+
+// ── Attachment ────────────────────────────────────────────────────────────────
+
+/**
+ * Upload an invoice attachment via multipart/form-data.
+ * We build FormData manually and omit Content-Type so the browser sets the boundary.
+ */
+export async function uploadAttachment(
+  expenseId: number,
+  file: File
+): Promise<AttachmentOut> {
+  const API_BASE = import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8000';
+  const token = getToken();
+
+  const form = new FormData();
+  form.append('file', file);
+
+  const headers: Record<string, string> = {};
+  if (token) headers['Authorization'] = 'Bearer ' + token;
+
+  const response = await fetch(`${API_BASE}/api/v1/expenses/${expenseId}/attachments`, {
+    method: 'POST',
+    headers,
+    body: form,
+  });
+
+  if (!response.ok) {
+    let detail = 'Upload failed';
+    try {
+      const body = (await response.json()) as { detail?: string };
+      if (body.detail) detail = body.detail;
+    } catch {
+      // ignore
+    }
+    throw new Error(detail);
+  }
+
+  return response.json() as Promise<AttachmentOut>;
+}
+
+/** Returns the authenticated download URL (uses Bearer token via fetch, not a plain <a href>). */
+export async function downloadAttachment(attachmentId: number): Promise<void> {
+  const API_BASE = import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8000';
+  const token = getToken();
+
+  const headers: Record<string, string> = {};
+  if (token) headers['Authorization'] = 'Bearer ' + token;
+
+  const response = await fetch(`${API_BASE}/api/v1/attachments/${attachmentId}/download`, {
+    headers,
+  });
+
+  if (!response.ok) {
+    let detail = 'Download failed';
+    try {
+      const body = (await response.json()) as { detail?: string };
+      if (body.detail) detail = body.detail;
+    } catch {
+      // ignore
+    }
+    throw new Error(detail);
+  }
+
+  // Stream into a Blob and trigger browser download — no public URL needed.
+  const blob = await response.blob();
+  const disposition = response.headers.get('content-disposition') ?? '';
+  const filenameMatch = disposition.match(/filename="?([^";\n]+)"?/i);
+  const filename = filenameMatch?.[1] ?? 'attachment';
+
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+// ── Admin-only calls ──────────────────────────────────────────────────────────
+
+/** Pending approval queue — SUBMITTED expenses only. */
+export function listPendingExpenses(skip = 0, limit = 50): Promise<AdminExpenseOut[]> {
+  return apiFetch<AdminExpenseOut[]>(`${BASE}/pending?skip=${skip}&limit=${limit}`);
+}
+
+/** Get a single expense with admin-level fields. */
+export function getAdminExpense(id: number): Promise<AdminExpenseOut> {
+  return apiFetch<AdminExpenseOut>(`${BASE}/${id}`);
+}
+
+/** Approve a SUBMITTED expense.  initial_payment is optional. */
+export function approveExpense(id: number, initialPayment?: InitialPaymentIn | null): Promise<AdminExpenseOut> {
+  return apiFetch<AdminExpenseOut>(`${BASE}/${id}/approve`, {
+    method: 'POST',
+    body: JSON.stringify({ initial_payment: initialPayment ?? null }),
+  });
+}
+
+/** Return a SUBMITTED expense with a mandatory reason. */
+export function returnExpense(id: number, reason: string): Promise<AdminExpenseOut> {
+  return apiFetch<AdminExpenseOut>(`${BASE}/${id}/return`, {
+    method: 'POST',
+    body: JSON.stringify({ reason }),
+  });
+}
+
+/** Reject a SUBMITTED expense with a mandatory reason. */
+export function rejectExpense(id: number, reason: string): Promise<AdminExpenseOut> {
+  return apiFetch<AdminExpenseOut>(`${BASE}/${id}/reject`, {
+    method: 'POST',
+    body: JSON.stringify({ reason }),
+  });
+}
+
+/** Full approval event log for an expense (admin only). */
+export function getApprovalHistory(id: number): Promise<ApprovalEventOut[]> {
+  return apiFetch<ApprovalEventOut[]>(`${BASE}/${id}/approval-history`);
+}

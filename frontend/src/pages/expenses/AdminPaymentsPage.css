@@ -1,0 +1,131 @@
+/* ── Payment summary grid ─────────────────────────────────────────────────── */
+.payment-summary-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: var(--space-4);
+}
+
+.payment-summary-card {
+  background: var(--color-surface);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg);
+  padding: var(--space-5);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  box-shadow: var(--shadow-sm);
+}
+
+.payment-summary-card__label {
+  font-size: var(--text-xs);
+  font-weight: var(--fw-semibold);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--color-text-muted);
+}
+
+.payment-summary-card__value {
+  font-size: var(--text-base);
+  font-weight: var(--fw-semibold);
+  color: var(--color-text-primary);
+  word-break: break-word;
+}
+
+.payment-summary-card__value--total {
+  color: var(--color-primary);
+  font-size: var(--text-lg);
+  font-weight: var(--fw-bold);
+}
+
+.payment-summary-card__value--paid {
+  color: var(--color-approved);
+}
+
+.payment-summary-card__value--outstanding {
+  color: var(--color-rejected);
+  font-weight: var(--fw-bold);
+}
+
+.payment-summary-card__value--zero {
+  color: var(--color-text-muted);
+}
+
+/* ── Payment method badge ────────────────────────────────────────────────── */
+.payment-method-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-radius: var(--radius-sm);
+  font-size: var(--text-xs);
+  font-weight: var(--fw-medium);
+  background: var(--color-submitted-bg);
+  color: var(--color-submitted);
+  white-space: nowrap;
+}
+
+/* ── Success / complete banners ──────────────────────────────────────────── */
+.payment-success-banner {
+  padding: var(--space-4);
+  background: var(--color-approved-bg);
+  border: 1px solid var(--color-approved);
+  border-radius: var(--radius-md);
+  color: var(--color-approved);
+  font-size: var(--text-sm);
+  font-weight: var(--fw-medium);
+}
+
+.payment-complete-banner {
+  padding: var(--space-4);
+  background: var(--color-approved-bg);
+  border: 1px solid var(--color-approved);
+  border-radius: var(--radius-md);
+  color: var(--color-approved);
+  font-size: var(--text-sm);
+  font-weight: var(--fw-medium);
+}
+
+/* ── Payment form ────────────────────────────────────────────────────────── */
+.payment-form-error {
+  padding: var(--space-3) var(--space-4);
+  background: var(--color-rejected-bg);
+  border: 1px solid var(--color-rejected);
+  border-radius: var(--radius-md);
+  color: var(--color-rejected);
+  font-size: var(--text-sm);
+  margin-bottom: var(--space-4);
+}
+
+.payment-form-info {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: var(--space-3) var(--space-4);
+  background: var(--color-bg);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-md);
+  font-size: var(--text-sm);
+  margin-bottom: var(--space-4);
+  gap: var(--space-4);
+}
+
+.payment-form-fields {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+/* ── Responsive ──────────────────────────────────────────────────────────── */
+@media (max-width: 600px) {
+  .payment-summary-grid {
+    grid-template-columns: 1fr 1fr;
+  }
+  .payment-summary-card__value--total {
+    font-size: var(--text-base);
+  }
+}
+
+@media (max-width: 400px) {
+  .payment-summary-grid {
+    grid-template-columns: 1fr;
+  }
+}

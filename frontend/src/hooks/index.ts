@@ -6,3 +6,4 @@ export { useSites } from './useSites';
 export { useUsers } from './useUsers';
 export { useSuppliers } from './useSuppliers';
 export { useCategories } from './useCategories';
+export { useExpenses } from './useExpenses';

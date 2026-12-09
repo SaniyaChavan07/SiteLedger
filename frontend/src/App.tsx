@@ -4,10 +4,19 @@ import { RequireAuth, RequireRole, RedirectIfAuth } from './guards';
 import { AdminLayout, OperatorLayout } from './layouts';
 import {
   AdminDashboardPage,
+  AdminExpensesPage,
+  AdminExpenseReviewPage,
+  AdminPendingPage,
+  AdminPaymentsPage,
   CategoriesPage,
+  ExpenseDetailPage,
+  ExpenseFormPage,
   LoginPage,
+  MyExpensesPage,
+  MySitesPage,
   NotFoundPage,
   OperatorDashboardPage,
+  OperatorSiteDetailPage,
   SiteDetailPage,
   SitesPage,
   SuppliersPage,
@@ -36,14 +45,17 @@ export default function App() {
             <Route element={<RequireRole role='ADMIN' fallback='/operator' />}>
               <Route path='/admin' element={<AdminLayout />}>
                 <Route index element={<AdminDashboardPage />} />
-                <Route path='sites'           element={<SitesPage />} />
-                <Route path='sites/:siteId'   element={<SiteDetailPage />} />
-                <Route path='users'           element={<UsersPage />} />
-                <Route path='suppliers'       element={<SuppliersPage />} />
-                <Route path='categories'      element={<CategoriesPage />} />
-                <Route path='expenses'        element={<PlaceholderPage title='Expenses' />} />
-                <Route path='approvals'       element={<PlaceholderPage title='Approvals' />} />
-                <Route path='payments'        element={<PlaceholderPage title='Payments' />} />
+                <Route path='sites'               element={<SitesPage />} />
+                <Route path='sites/:siteId'        element={<SiteDetailPage />} />
+                <Route path='users'               element={<UsersPage />} />
+                <Route path='suppliers'           element={<SuppliersPage />} />
+                <Route path='categories'          element={<CategoriesPage />} />
+                <Route path='expenses'            element={<AdminExpensesPage />} />
+                <Route path='expenses/:id'        element={<AdminExpenseReviewPage />} />
+                <Route path='approvals'           element={<AdminPendingPage />} />
+                <Route path='approvals/:id'       element={<AdminExpenseReviewPage />} />
+                <Route path='payments'            element={<AdminPaymentsPage />} />
+                <Route path='payments/:expenseId' element={<AdminPaymentsPage />} />
               </Route>
             </Route>
           </Route>
@@ -53,8 +65,12 @@ export default function App() {
             <Route element={<RequireRole role='SITE_OPERATOR' fallback='/admin' />}>
               <Route path='/operator' element={<OperatorLayout />}>
                 <Route index element={<OperatorDashboardPage />} />
-                <Route path='my-sites'    element={<PlaceholderPage title='My Sites' />} />
-                <Route path='my-expenses' element={<PlaceholderPage title='My Expenses' />} />
+                <Route path='my-sites'                element={<MySitesPage />} />
+                <Route path='sites/:siteId'           element={<OperatorSiteDetailPage />} />
+                <Route path='my-expenses'             element={<MyExpensesPage />} />
+                <Route path='my-expenses/new'         element={<ExpenseFormPage />} />
+                <Route path='my-expenses/:id'         element={<ExpenseDetailPage />} />
+                <Route path='my-expenses/:id/edit'    element={<ExpenseFormPage />} />
               </Route>
             </Route>
           </Route>
@@ -63,14 +79,5 @@ export default function App() {
         </Routes>
       </AuthProvider>
     </BrowserRouter>
-  );
-}
-
-function PlaceholderPage({ title }: { title: string }) {
-  return (
-    <div style={{ padding: '2rem', color: 'var(--color-text-secondary)' }}>
-      <h2 style={{ marginBottom: '0.5rem' }}>{title}</h2>
-      <p>This page will be implemented in a later sprint.</p>
-    </div>
   );
 }

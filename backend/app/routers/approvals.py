@@ -51,8 +51,13 @@ router = APIRouter(prefix="/api/v1/expenses", tags=["Approvals"])
 UPLOAD_DIR = Path(__file__).resolve().parents[2] / "uploads"
 UPLOAD_DIR.mkdir(exist_ok=True)
 MAX_FILE_BYTES = 5 * 1024 * 1024
-ALLOWED_EXT = {".pdf", ".jpg", ".jpeg", ".png"}
-ALLOWED_MIME = {"application/pdf", "image/jpeg", "image/png"}
+MIME_BY_EXT = {
+    ".pdf": "application/pdf",
+    ".jpg": "image/jpeg",
+    ".jpeg": "image/jpeg",
+    ".png": "image/png",
+}
+ALLOWED_EXT = set(MIME_BY_EXT)
 
 
 def _get_expense_or_404(db: Session, expense_id: int) -> Expense:
@@ -307,8 +312,11 @@ async def upload_payment_proof(
         raise HTTPException(status_code=400, detail="File is empty")
 
     mime = file.content_type or ""
-    if mime and mime not in ALLOWED_MIME:
-        raise HTTPException(status_code=400, detail="File content type not allowed")
+    if mime and mime != MIME_BY_EXT[ext]:
+        raise HTTPException(
+            status_code=400,
+            detail="File content type does not match file extension",
+        )
 
     storage_name = f"{uuid.uuid4().hex}{ext}"
     storage_path = UPLOAD_DIR / storage_name

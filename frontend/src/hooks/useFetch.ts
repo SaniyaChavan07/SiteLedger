@@ -19,18 +19,19 @@ export function useFetch<T>(
 
   const reload = useCallback(() => {
     tickRef.current += 1;
+    setLoading(true);
+    setError(null);
     setTick(tickRef.current);
   }, []);
 
   useEffect(() => {
     let cancelled = false;
-    setLoading(true);
-    setError(null);
-
-    fetcher()
+    Promise.resolve()
+      .then(fetcher)
       .then((result) => {
         if (!cancelled) {
           setData(result);
+          setError(null);
           setLoading(false);
         }
       })

@@ -23,7 +23,7 @@ from sqlalchemy.orm import Session
 
 from app.db.session import get_db
 from app.dependencies import AdminUser
-from app.models import Expense, Payment, PaymentMode, ApprovalStatus
+from app.models import Expense, Payment, PaymentMode, ApprovalStatus, Attachment
 from app.schemas.expenses import PaymentCreate, PaymentOut
 from app.services.financial import derive_payment_status, get_outstanding, get_total_paid
 
@@ -104,3 +104,47 @@ def list_payments(
         .order_by(Payment.payment_date, Payment.id)
         .all()
     )
+
+
+@router.get("/{expense_id}/payments/{payment_id}/proofs", response_model=list[dict])
+def get_payment_proofs(
+    expense_id: int,
+    payment_id: int,
+    admin: AdminUser,
+    db: Annotated[Session, Depends(get_db)],
+):
+    """
+    Return all proof attachments for a payment.
+    Admin only — operators receive 403.
+    """
+    expense = db.get(Expense, expense_id)
+    if expense is None:
+        raise HTTPException(status_code=404, detail="Expense not found")
+
+    payment = db.get(Payment, payment_id)
+    if payment is None or payment.expense_id != expense_id:
+        raise HTTPException(status_code=404, detail="Payment not found")
+
+    # Get all attachments linked to this payment (proofs)
+    from app.models import Attachment
+    attachments = (
+        db.query(Attachment)
+        .filter(
+            Attachment.expense_id == expense_id,
+            Attachment.payment_id == payment_id
+        )
+        .order_by(Attachment.id)
+        .all()
+    )
+
+    return [
+        {
+            "id": att.id,
+            "expense_id": att.expense_id,
+            "original_filename": att.original_filename,
+            "mime_type": att.mime_type,
+            "file_size_bytes": att.file_size_bytes,
+            "uploaded_at": att.uploaded_at.isoformat() if att.uploaded_at else None,
+        }
+        for att in attachments
+    ]

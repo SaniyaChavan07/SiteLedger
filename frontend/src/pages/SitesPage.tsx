@@ -15,7 +15,7 @@ export function SitesPage() {
 
   const columns: Column<SiteOut>[] = [
     { key: 'code', header: 'Code', render: (r) => r.site_code },
-    { key: 'name', header: 'Name', render: (r) => <strong>{r.name}</strong> },
+    { key: 'name', header: 'Name', render: (r) => <b>{r.name}</b> },
     { key: 'type', header: 'Type', render: (r) => siteTypeName(r.site_type_id) },
     { key: 'budget', header: 'Budget', render: (r) => formatINR(r.budget) },
     {

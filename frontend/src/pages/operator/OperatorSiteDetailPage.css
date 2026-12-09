@@ -1,0 +1,201 @@
+/* ── Operator site detail ─────────────────────────────────────────────────── */
+
+.op-site-breadcrumb {
+  font-size: var(--text-sm);
+}
+
+.breadcrumb-link {
+  color: var(--color-text-secondary);
+  text-decoration: none;
+  font-weight: var(--fw-medium);
+  transition: color var(--transition-fast);
+}
+
+.breadcrumb-link:hover {
+  color: var(--color-primary);
+}
+
+/* ── Tabs ─────────────────────────────────────────────────────────────────── */
+
+.op-site-tabs {
+  display: flex;
+  gap: 0;
+  border-bottom: 2px solid var(--color-border);
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.op-site-tab {
+  padding: var(--space-3) var(--space-5);
+  font-size: var(--text-sm);
+  font-weight: var(--fw-medium);
+  color: var(--color-text-secondary);
+  background: none;
+  border: none;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -2px;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: color var(--transition-fast), border-color var(--transition-fast);
+}
+
+.op-site-tab:hover {
+  color: var(--color-text-primary);
+}
+
+.op-site-tab--active {
+  color: var(--color-primary);
+  border-bottom-color: var(--color-primary);
+  font-weight: var(--fw-semibold);
+}
+
+/* ── Summary pills on overview ───────────────────────────────────────────── */
+
+.op-site-summary__heading {
+  font-size: var(--text-xs);
+  font-weight: var(--fw-semibold);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--color-text-muted);
+  margin-bottom: var(--space-3);
+}
+
+.op-site-summary__grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+.op-site-summary__pill {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  background: var(--color-bg);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-full);
+  padding: var(--space-1) var(--space-3) var(--space-1) var(--space-2);
+  cursor: pointer;
+  transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
+  font-family: var(--font-sans);
+}
+
+.op-site-summary__pill:hover {
+  border-color: var(--color-primary);
+  box-shadow: var(--shadow-sm);
+}
+
+.op-site-summary__count {
+  font-size: var(--text-sm);
+  font-weight: var(--fw-bold);
+  color: var(--color-text-primary);
+  min-width: 20px;
+  text-align: center;
+}
+
+/* ── Activity timeline ────────────────────────────────────────────────────── */
+
+.activity-timeline {
+  list-style: none;
+  position: relative;
+  padding-left: var(--space-6);
+}
+
+.activity-timeline::before {
+  content: '';
+  position: absolute;
+  left: 10px;
+  top: 8px;
+  bottom: 8px;
+  width: 2px;
+  background: var(--color-border);
+}
+
+.activity-event {
+  position: relative;
+  margin-bottom: var(--space-5);
+  display: flex;
+  gap: var(--space-4);
+  align-items: flex-start;
+}
+
+.activity-event:last-child {
+  margin-bottom: 0;
+}
+
+.activity-event__dot {
+  position: absolute;
+  left: calc(-1 * var(--space-6) + 5px);
+  top: 4px;
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid currentColor;
+  flex-shrink: 0;
+  z-index: 1;
+}
+
+.activity-event__body {
+  flex: 1;
+  min-width: 0;
+}
+
+.activity-event__header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: var(--space-3);
+  flex-wrap: wrap;
+}
+
+.activity-event__label {
+  font-size: var(--text-sm);
+  font-weight: var(--fw-semibold);
+}
+
+.activity-event__time {
+  font-size: var(--text-xs);
+  color: var(--color-text-muted);
+  white-space: nowrap;
+}
+
+.activity-event__expense-link {
+  font-size: var(--text-xs);
+  font-family: var(--font-mono);
+  color: var(--color-primary);
+  background: none;
+  border: none;
+  padding: 0;
+  cursor: pointer;
+  text-decoration: underline;
+  margin-top: 2px;
+  display: block;
+}
+
+.activity-event__expense-link:hover {
+  color: var(--color-primary-hover);
+}
+
+.activity-event__detail {
+  font-size: var(--text-xs);
+  color: var(--color-text-secondary);
+  margin-top: var(--space-1);
+  font-style: italic;
+}
+
+/* ── Responsive ──────────────────────────────────────────────────────────── */
+
+@media (max-width: 600px) {
+  .op-site-tabs {
+    gap: 0;
+  }
+
+  .op-site-tab {
+    padding: var(--space-3) var(--space-3);
+    font-size: var(--text-xs);
+  }
+
+  .activity-event__header {
+    flex-direction: column;
+    gap: var(--space-1);
+  }
+}

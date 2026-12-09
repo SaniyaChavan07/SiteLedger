@@ -8,3 +8,19 @@ export { listAssignments, createAssignment, endAssignment } from './assignmentAp
 export { listSuppliers, createSupplier, updateSupplier } from './supplierApi';
 export { listCategories, createCategory } from './categoryApi';
 export { getBudget, createBudget, updateBudget } from './budgetApi';
+export {
+  listExpenses,
+  getExpense,
+  createExpense,
+  updateExpense,
+  submitExpense,
+  uploadAttachment,
+  downloadAttachment,
+  listPendingExpenses,
+  getAdminExpense,
+  approveExpense,
+  returnExpense,
+  rejectExpense,
+  getApprovalHistory,
+} from './expenseApi';
+export { recordPayment, listPayments } from './paymentApi';
