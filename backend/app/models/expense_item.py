@@ -1,9 +1,14 @@
 from decimal import Decimal
+from typing import TYPE_CHECKING
 
 from sqlalchemy import CheckConstraint, ForeignKey, Numeric, String
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.session import Base
+
+if TYPE_CHECKING:
+    from app.models.expense import Expense
+    from app.models.material import Material
 
 
 class ExpenseItem(Base):
@@ -46,8 +51,8 @@ class ExpenseItem(Base):
     unit_price: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False)
     line_total: Mapped[Decimal] = mapped_column(Numeric(14, 2), nullable=False)
 
-    expense: Mapped["Expense"] = relationship(back_populates="items")  # noqa: F821
-    material: Mapped["Material | None"] = relationship(back_populates="expense_items")  # noqa: F821
+    expense: Mapped["Expense"] = relationship(back_populates="items")
+    material: Mapped["Material | None"] = relationship(back_populates="expense_items")
 
     __table_args__ = (
         CheckConstraint("quantity > 0", name="ck_expense_items_quantity_positive"),

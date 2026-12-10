@@ -14,14 +14,12 @@ same transaction.
 
 import uuid
 from datetime import date, datetime, timezone
-from decimal import Decimal
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, File, Form, HTTPException, UploadFile, status
+from fastapi import APIRouter, Depends, HTTPException, UploadFile
 from sqlalchemy.orm import Session
 
-from app.core.config import settings
 from app.db.session import get_db
 from app.dependencies import AdminUser, CurrentUser
 from app.models import (
@@ -40,11 +38,11 @@ from app.schemas.expenses import (
     ApprovalEventOut,
     ApproveRequest,
     OperatorExpenseOut,
-    PaymentOut,
     RejectRequest,
     ReturnRequest,
 )
 from app.services.financial import derive_payment_status, get_outstanding, get_total_paid
+from app.services import audit_service
 
 router = APIRouter(prefix="/api/v1/expenses", tags=["Approvals"])
 
@@ -125,6 +123,15 @@ def submit_expense(
 
     expense.approval_status = ApprovalStatus.SUBMITTED
     expense.submitted_at = datetime.now(timezone.utc)
+    audit_service.log(
+        db,
+        actor_user_id=current_user.id,
+        action=audit_service.EXPENSE_SUBMITTED,
+        entity_type="expense",
+        entity_id=expense.id,
+        description=f"Expense {expense.expense_number} submitted",
+        metadata={"expense_id": expense.id, "expense_number": expense.expense_number},
+    )
     db.commit()
     db.refresh(expense)
     return OperatorExpenseOut.model_validate(expense)
@@ -134,12 +141,13 @@ def submit_expense(
 
 @router.get("/pending", response_model=list[AdminExpenseOut])
 def list_pending_expenses(
-    admin: AdminUser,
+    _admin: AdminUser,
     db: Annotated[Session, Depends(get_db)],
     skip: int = 0,
     limit: int = 50,
 ):
     """Return all SUBMITTED expenses for admin review."""
+    _ = _admin
     expenses = (
         db.query(Expense)
         .filter(Expense.approval_status == ApprovalStatus.SUBMITTED)
@@ -207,6 +215,15 @@ def approve_expense(
     db.add(event)
 
     expense.approval_status = ApprovalStatus.APPROVED
+    audit_service.log(
+        db,
+        actor_user_id=admin.id,
+        action=audit_service.EXPENSE_APPROVED,
+        entity_type="expense",
+        entity_id=expense.id,
+        description=f"Expense {expense.expense_number} approved",
+        metadata={"expense_id": expense.id, "expense_number": expense.expense_number},
+    )
     db.commit()
     db.refresh(expense)
     return _serialize_for_admin(expense, db)
@@ -235,6 +252,15 @@ def return_expense(
         reason=payload.reason,
     ))
     expense.approval_status = ApprovalStatus.RETURNED
+    audit_service.log(
+        db,
+        actor_user_id=admin.id,
+        action=audit_service.EXPENSE_RETURNED,
+        entity_type="expense",
+        entity_id=expense.id,
+        description=f"Expense {expense.expense_number} returned for correction",
+        metadata={"expense_id": expense.id, "expense_number": expense.expense_number},
+    )
     db.commit()
     db.refresh(expense)
     return _serialize_for_admin(expense, db)
@@ -263,6 +289,15 @@ def reject_expense(
         reason=payload.reason,
     ))
     expense.approval_status = ApprovalStatus.REJECTED
+    audit_service.log(
+        db,
+        actor_user_id=admin.id,
+        action=audit_service.EXPENSE_REJECTED,
+        entity_type="expense",
+        entity_id=expense.id,
+        description=f"Expense {expense.expense_number} rejected",
+        metadata={"expense_id": expense.id, "expense_number": expense.expense_number},
+    )
     db.commit()
     db.refresh(expense)
     return _serialize_for_admin(expense, db)
@@ -273,10 +308,11 @@ def reject_expense(
 @router.get("/{expense_id}/approval-history", response_model=list[ApprovalEventOut])
 def get_approval_history(
     expense_id: int,
-    admin: AdminUser,
+    _admin: AdminUser,
     db: Annotated[Session, Depends(get_db)],
 ):
     """Return the full approval event log for an expense. Admin only."""
+    _ = _admin
     expense = _get_expense_or_404(db, expense_id)
     return expense.approval_events
 
@@ -288,13 +324,14 @@ async def upload_payment_proof(
     expense_id: int,
     payment_id: int,
     file: UploadFile,
-    admin: AdminUser,
+    _admin: AdminUser,
     db: Annotated[Session, Depends(get_db)],
 ):
     """
     Upload a private payment proof document and link it to a Payment record.
     The payment must belong to the given expense.
     """
+    _ = _admin
     expense = _get_expense_or_404(db, expense_id)
     payment = db.get(Payment, payment_id)
     if payment is None or payment.expense_id != expense_id:
@@ -325,7 +362,7 @@ async def upload_payment_proof(
     try:
         attachment = Attachment(
             expense_id=expense_id,
-            uploaded_by=admin.id,
+            uploaded_by=_admin.id,
             payment_id=payment_id,
             original_filename=original_name,
             storage_filename=storage_name,
@@ -333,6 +370,16 @@ async def upload_payment_proof(
             file_size_bytes=len(content),
         )
         db.add(attachment)
+        db.flush()  # get attachment.id before audit
+        audit_service.log(
+            db,
+            actor_user_id=_admin.id,
+            action=audit_service.INVOICE_UPLOADED,
+            entity_type="attachment",
+            entity_id=attachment.id,
+            description=f"Payment proof uploaded for expense {expense.expense_number}",
+            metadata={"expense_id": expense_id, "attachment_id": attachment.id},
+        )
         db.commit()
         db.refresh(attachment)
     except Exception:

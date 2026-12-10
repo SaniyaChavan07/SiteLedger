@@ -1,9 +1,15 @@
 from datetime import datetime
+from typing import TYPE_CHECKING
 
 from sqlalchemy import Boolean, DateTime, ForeignKey, String, Text, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.session import Base
+
+if TYPE_CHECKING:
+    from app.models.expense import Expense
+    from app.models.material import Material
+    from app.models.site_type import SiteType
 
 
 class ExpenseCategory(Base):
@@ -34,9 +40,9 @@ class ExpenseCategory(Base):
         server_default=func.now(),
     )
 
-    site_type: Mapped["SiteType | None"] = relationship(back_populates="categories")  # noqa: F821
-    materials: Mapped[list["Material"]] = relationship(back_populates="category")  # noqa: F821
-    expenses: Mapped[list["Expense"]] = relationship(back_populates="category")  # noqa: F821
+    site_type: Mapped["SiteType | None"] = relationship(back_populates="categories")
+    materials: Mapped[list["Material"]] = relationship(back_populates="category")
+    expenses: Mapped[list["Expense"]] = relationship(back_populates="category")
 
     __table_args__ = (
         UniqueConstraint("name", "site_type_id", name="uq_expense_category_name_site_type"),

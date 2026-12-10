@@ -14,7 +14,6 @@ Rules:
 """
 
 from datetime import date
-from decimal import Decimal
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -23,9 +22,10 @@ from sqlalchemy.orm import Session
 
 from app.db.session import get_db
 from app.dependencies import AdminUser
-from app.models import Expense, Payment, PaymentMode, ApprovalStatus, Attachment
+from app.models import Expense, Payment, PaymentMode, ApprovalStatus
 from app.schemas.expenses import PaymentCreate, PaymentOut
-from app.services.financial import derive_payment_status, get_outstanding, get_total_paid
+from app.services.financial import get_outstanding
+from app.services import audit_service
 
 router = APIRouter(prefix="/api/v1/expenses", tags=["Payments"])
 
@@ -79,6 +79,16 @@ def record_payment(
         remarks=payload.notes,
     )
     db.add(payment)
+    db.flush()  # get payment.id before audit
+    audit_service.log(
+        db,
+        actor_user_id=admin.id,
+        action=audit_service.PAYMENT_RECORDED,
+        entity_type="payment",
+        entity_id=payment.id,
+        description=f"Payment recorded against expense {expense.expense_number}",
+        metadata={"expense_id": expense_id, "payment_id": payment.id},
+    )
     db.commit()
     db.refresh(payment)
     return payment
@@ -87,13 +97,14 @@ def record_payment(
 @router.get("/{expense_id}/payments", response_model=list[PaymentOut])
 def list_payments(
     expense_id: int,
-    admin: AdminUser,
+    _admin: AdminUser,
     db: Annotated[Session, Depends(get_db)],
 ):
     """
     Return all payment records for an expense.
     Admin only — operators must never receive payment history.
     """
+    _ = _admin
     expense = db.get(Expense, expense_id)
     if expense is None:
         raise HTTPException(status_code=404, detail="Expense not found")
@@ -110,13 +121,14 @@ def list_payments(
 def get_payment_proofs(
     expense_id: int,
     payment_id: int,
-    admin: AdminUser,
+    _admin: AdminUser,
     db: Annotated[Session, Depends(get_db)],
 ):
     """
     Return all proof attachments for a payment.
     Admin only — operators receive 403.
     """
+    _ = _admin
     expense = db.get(Expense, expense_id)
     if expense is None:
         raise HTTPException(status_code=404, detail="Expense not found")

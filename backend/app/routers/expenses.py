@@ -2,11 +2,11 @@ import uuid
 from decimal import Decimal
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
 from app.db.session import get_db
-from app.dependencies import AdminUser, CurrentUser
+from app.dependencies import CurrentUser
 from app.models import (
     Contract,
     Expense,
@@ -21,11 +21,11 @@ from app.models import (
 from app.schemas.expenses import (
     AdminExpenseOut,
     ExpenseCreate,
-    ExpenseOut,
     ExpenseUpdate,
     OperatorExpenseOut,
 )
 from app.services.financial import derive_payment_status, get_outstanding, get_total_paid
+from app.services import audit_service
 
 router = APIRouter(prefix="/api/v1/expenses", tags=["Expenses"])
 
@@ -142,6 +142,19 @@ def create_expense(
             line_total=line_total,
         ))
 
+    audit_service.log(
+        db,
+        actor_user_id=current_user.id,
+        action=audit_service.EXPENSE_CREATED,
+        entity_type="expense",
+        entity_id=expense.id,
+        description=f"Expense {expense.expense_number} created",
+        metadata={
+            "expense_number": expense.expense_number,
+            "site_id": expense.site_id,
+            "operator_id": expense.created_by,
+        },
+    )
     db.commit()
     db.refresh(expense)
     return _serialize_expense(expense, db, current_user.role == UserRole.ADMIN)
@@ -192,6 +205,11 @@ def update_expense(
     expense = db.get(Expense, expense_id)
     if expense is None:
         raise HTTPException(status_code=404, detail="Expense not found")
+
+    # An inactive (deactivated) site must not accept new expense activity
+    site = db.get(Site, expense.site_id)
+    if site is None or not site.is_active:
+        raise HTTPException(status_code=400, detail="Invalid or inactive site")
 
     # Only the creator can edit
     if expense.created_by != current_user.id:
@@ -256,6 +274,15 @@ def update_expense(
     expense.subtotal = subtotal
     expense.total_amount = subtotal + expense.additional_charges
 
+    audit_service.log(
+        db,
+        actor_user_id=current_user.id,
+        action=audit_service.EXPENSE_UPDATED,
+        entity_type="expense",
+        entity_id=expense.id,
+        description=f"Expense {expense.expense_number} updated",
+        metadata={"expense_id": expense.id, "expense_number": expense.expense_number},
+    )
     db.commit()
     db.refresh(expense)
     return _serialize_expense(expense, db, current_user.role == UserRole.ADMIN)

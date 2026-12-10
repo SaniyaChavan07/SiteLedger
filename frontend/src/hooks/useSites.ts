@@ -5,6 +5,6 @@ import { useFetch } from './useFetch';
 import type { FetchState } from './useFetch';
 
 export function useSites(): FetchState<SiteOut[]> {
-  const fetcher = useCallback(listSites, []);
+  const fetcher = useCallback(() => listSites(), []);
   return useFetch<SiteOut[]>(fetcher);
 }

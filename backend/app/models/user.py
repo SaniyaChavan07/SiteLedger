@@ -1,10 +1,17 @@
 import enum
 from datetime import datetime
+from typing import TYPE_CHECKING
 
 from sqlalchemy import Boolean, DateTime, Enum, String, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.session import Base
+
+if TYPE_CHECKING:
+    from app.models.expense import Expense
+    from app.models.expense_approval_event import ExpenseApprovalEvent
+    from app.models.payment import Payment
+    from app.models.site_assignment import SiteAssignment
 
 
 class UserRole(str, enum.Enum):
@@ -30,23 +37,23 @@ class User(Base):
         server_default=func.now(),
     )
 
-    site_assignments: Mapped[list["SiteAssignment"]] = relationship(  # noqa: F821
+    site_assignments: Mapped[list["SiteAssignment"]] = relationship(
         back_populates="operator",
         foreign_keys="SiteAssignment.operator_id",
     )
-    assignments_made: Mapped[list["SiteAssignment"]] = relationship(  # noqa: F821
+    assignments_made: Mapped[list["SiteAssignment"]] = relationship(
         back_populates="assigning_admin",
         foreign_keys="SiteAssignment.assigned_by",
     )
-    recorded_payments: Mapped[list["Payment"]] = relationship(  # noqa: F821
+    recorded_payments: Mapped[list["Payment"]] = relationship(
         back_populates="recorded_by_user",
         foreign_keys="Payment.recorded_by",
     )
-    approval_events: Mapped[list["ExpenseApprovalEvent"]] = relationship(  # noqa: F821
+    approval_events: Mapped[list["ExpenseApprovalEvent"]] = relationship(
         back_populates="admin",
         foreign_keys="ExpenseApprovalEvent.admin_id",
     )
-    created_expenses: Mapped[list["Expense"]] = relationship(  # noqa: F821
+    created_expenses: Mapped[list["Expense"]] = relationship(
         back_populates="created_by_user",
         foreign_keys="Expense.created_by",
     )

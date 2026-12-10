@@ -9,7 +9,7 @@ from decimal import Decimal
 from typing import Annotated
 
 from fastapi import APIRouter, Depends
-from sqlalchemy import func, select
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.db.session import get_db
@@ -28,9 +28,10 @@ router = APIRouter(prefix="/api/v1/dashboard", tags=["Dashboard"])
 
 @router.get("/admin", response_model=AdminDashboardOut)
 def admin_dashboard(
-    admin: AdminUser,
+    _admin: AdminUser,
     db: Annotated[Session, Depends(get_db)],
 ):
+    _ = _admin
     total_sites = db.query(func.count(Site.id)).scalar() or 0
     active_sites = db.query(func.count(Site.id)).filter(Site.is_active.is_(True)).scalar() or 0
     total_expenses = db.query(func.count(Expense.id)).scalar() or 0

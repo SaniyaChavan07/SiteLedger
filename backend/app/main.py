@@ -8,6 +8,7 @@ from app.core.config import settings
 from app.db.session import get_db
 from app.routers import attachments, auth, budgets, expenses, sites, suppliers, users
 from app.routers import approvals, payments, dashboard, site_types
+from app.routers import activity
 
 app = FastAPI(
     title=settings.app_name,
@@ -36,6 +37,7 @@ app.include_router(expenses.router)
 app.include_router(attachments.router)
 app.include_router(payments.router)
 app.include_router(dashboard.router)
+app.include_router(activity.router)
 
 
 @app.get("/health", tags=["Health"])

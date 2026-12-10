@@ -1,9 +1,14 @@
 from datetime import datetime
+from typing import TYPE_CHECKING
 
 from sqlalchemy import Boolean, DateTime, ForeignKey, String, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.session import Base
+
+if TYPE_CHECKING:
+    from app.models.expense_category import ExpenseCategory
+    from app.models.expense_item import ExpenseItem
 
 
 class Material(Base):
@@ -32,5 +37,5 @@ class Material(Base):
         server_default=func.now(),
     )
 
-    category: Mapped["ExpenseCategory"] = relationship(back_populates="materials")  # noqa: F821
-    expense_items: Mapped[list["ExpenseItem"]] = relationship(back_populates="material")  # noqa: F821
+    category: Mapped["ExpenseCategory"] = relationship(back_populates="materials")
+    expense_items: Mapped[list["ExpenseItem"]] = relationship(back_populates="material")

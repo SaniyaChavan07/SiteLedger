@@ -13,10 +13,11 @@ router = APIRouter(prefix="/api/v1/site-types", tags=["Site Types"])
 
 @router.get("", response_model=list[SiteTypeOut])
 def list_site_types(
-    current_user: CurrentUser,
+    _current_user: CurrentUser,
     db: Annotated[Session, Depends(get_db)],
 ):
     """List all active site types. Used to populate dropdowns."""
+    _ = _current_user
     return (
         db.query(SiteType)
         .filter(SiteType.is_active.is_(True))

@@ -1,11 +1,17 @@
 from datetime import date, datetime
 from decimal import Decimal
+from typing import TYPE_CHECKING
 
 from sqlalchemy import CheckConstraint, Date, DateTime, Enum, ForeignKey, Numeric, String, Text, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.session import Base
 from app.models.expense_approval_event import PaymentMode
+
+if TYPE_CHECKING:
+    from app.models.attachment import Attachment
+    from app.models.expense import Expense
+    from app.models.user import User
 
 
 class Payment(Base):
@@ -56,12 +62,12 @@ class Payment(Base):
         server_default=func.now(),
     )
 
-    expense: Mapped["Expense"] = relationship(back_populates="payments")  # noqa: F821
-    recorded_by_user: Mapped["User"] = relationship(  # noqa: F821
+    expense: Mapped["Expense"] = relationship(back_populates="payments")
+    recorded_by_user: Mapped["User"] = relationship(
         back_populates="recorded_payments",
         foreign_keys=[recorded_by],
     )
-    proof_attachments: Mapped[list["Attachment"]] = relationship(  # noqa: F821
+    proof_attachments: Mapped[list["Attachment"]] = relationship(
         back_populates="payment",
         foreign_keys="Attachment.payment_id",
     )

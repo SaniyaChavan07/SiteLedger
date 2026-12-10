@@ -13,7 +13,9 @@ from app.db.session import Base
 
 # Import all models so every table is registered on Base.metadata.
 # This single import triggers app/models/__init__.py which pulls in all models.
-import app.models  # noqa: F401
+from app import models
+
+_ = models
 
 # ─────────────────────────────────────────────────────────────────────────────
 

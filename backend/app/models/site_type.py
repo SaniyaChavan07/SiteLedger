@@ -1,9 +1,14 @@
 from datetime import datetime
+from typing import TYPE_CHECKING
 
 from sqlalchemy import Boolean, DateTime, String, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.session import Base
+
+if TYPE_CHECKING:
+    from app.models.expense_category import ExpenseCategory
+    from app.models.site import Site
 
 
 class SiteType(Base):
@@ -19,7 +24,7 @@ class SiteType(Base):
     )
 
     # Forward reference — Site is defined in site.py
-    sites: Mapped[list["Site"]] = relationship(back_populates="site_type")  # noqa: F821
-    categories: Mapped[list["ExpenseCategory"]] = relationship(  # noqa: F821
+    sites: Mapped[list["Site"]] = relationship(back_populates="site_type")
+    categories: Mapped[list["ExpenseCategory"]] = relationship(
         back_populates="site_type",
     )

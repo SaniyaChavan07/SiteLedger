@@ -7,6 +7,7 @@ from app.db.session import get_db
 from app.dependencies import AdminUser
 from app.models import Budget, Site
 from app.schemas.budgets import BudgetCreate, BudgetOut, BudgetUpdate
+from app.services import audit_service
 
 router = APIRouter(prefix="/api/v1/sites", tags=["Budgets"])
 
@@ -28,6 +29,16 @@ def create_budget(
 
     budget = Budget(site_id=site_id, **payload.model_dump())
     db.add(budget)
+    db.flush()  # get budget.id before audit
+    audit_service.log(
+        db,
+        actor_user_id=admin.id,
+        action=audit_service.BUDGET_CREATED,
+        entity_type="budget",
+        entity_id=budget.id,
+        description=f"Budget created for site {site_id}",
+        metadata={"site_id": site_id, "amount": str(budget.approved_amount)},
+    )
     db.commit()
     db.refresh(budget)
     return budget
@@ -36,9 +47,10 @@ def create_budget(
 @router.get("/{site_id}/budget", response_model=BudgetOut)
 def get_budget(
     site_id: int,
-    admin: AdminUser,
+    _admin: AdminUser,
     db: Annotated[Session, Depends(get_db)],
 ):
+    _ = _admin
     site = db.get(Site, site_id)
     if site is None:
         raise HTTPException(status_code=404, detail="Site not found")
@@ -63,6 +75,15 @@ def update_budget(
     for field, value in payload.model_dump(exclude_unset=True).items():
         setattr(budget, field, value)
 
+    audit_service.log(
+        db,
+        actor_user_id=admin.id,
+        action=audit_service.BUDGET_UPDATED,
+        entity_type="budget",
+        entity_id=budget.id,
+        description=f"Budget updated for site {site_id}",
+        metadata={"site_id": site_id, "amount": str(budget.approved_amount)},
+    )
     db.commit()
     db.refresh(budget)
     return budget

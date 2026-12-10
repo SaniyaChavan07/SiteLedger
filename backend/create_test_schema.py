@@ -1,10 +1,11 @@
-import sys
 print("starting", flush=True)
 
 from sqlalchemy import create_engine, inspect, text
 print("sqlalchemy imported", flush=True)
 
-import app.models
+from app import models
+
+_ = models
 from app.db.session import Base
 print("models imported", flush=True)
 

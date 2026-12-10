@@ -5,8 +5,6 @@ categories, budgets, expenses and attachments.
 import io
 from decimal import Decimal
 
-import pytest
-
 from app.models import Expense, ApprovalStatus
 
 
@@ -64,6 +62,7 @@ class TestSiteList:
     def test_operator_sees_only_assigned_active_sites(
         self, client, operator_token, active_site, inactive_site, active_assignment
     ):
+        _ = active_assignment
         resp = client.get("/api/v1/sites", headers=hdr(operator_token))
         assert resp.status_code == 200
         ids = [s["id"] for s in resp.json()]
@@ -73,6 +72,7 @@ class TestSiteList:
     def test_operator_sees_no_sites_without_assignment(
         self, client, operator_token, active_site
     ):
+        _ = active_site
         resp = client.get("/api/v1/sites", headers=hdr(operator_token))
         assert resp.status_code == 200
         assert resp.json() == []
@@ -186,6 +186,7 @@ class TestAssignments:
     def test_list_assignments_shows_history(
         self, client, admin_token, active_site, active_assignment
     ):
+        _ = active_assignment
         resp = client.get(
             f"/api/v1/sites/{active_site.id}/assignments",
             headers=hdr(admin_token),
@@ -297,6 +298,7 @@ class TestBudgets:
     def test_duplicate_budget_rejected(
         self, client, admin_token, active_site, budget
     ):
+        _ = budget
         resp = client.post(f"/api/v1/sites/{active_site.id}/budget", json={
             "approved_amount": "100.00",
         }, headers=hdr(admin_token))
@@ -309,12 +311,14 @@ class TestBudgets:
         assert resp.status_code == 422
 
     def test_get_budget(self, client, admin_token, active_site, budget):
+        _ = budget
         resp = client.get(f"/api/v1/sites/{active_site.id}/budget",
                           headers=hdr(admin_token))
         assert resp.status_code == 200
         assert Decimal(resp.json()["approved_amount"]) == Decimal("500000.00")
 
     def test_update_budget(self, client, admin_token, active_site, budget):
+        _ = budget
         resp = client.patch(f"/api/v1/sites/{active_site.id}/budget", json={
             "approved_amount": "750000.00",
         }, headers=hdr(admin_token))
@@ -324,6 +328,7 @@ class TestBudgets:
     def test_operator_cannot_access_budget(
         self, client, operator_token, active_site, budget
     ):
+        _ = budget
         resp = client.get(f"/api/v1/sites/{active_site.id}/budget",
                           headers=hdr(operator_token))
         assert resp.status_code == 403
@@ -338,6 +343,7 @@ class TestExpenseCreate:
         self, client, operator_token, active_site, supplier, category,
         active_assignment,
     ):
+        _ = active_assignment
         resp = client.post("/api/v1/expenses", json={
             "site_id": active_site.id,
             "supplier_id": supplier.id,
@@ -359,6 +365,7 @@ class TestExpenseCreate:
         self, client, operator_token, active_site, supplier, category,
         active_assignment,
     ):
+        _ = active_assignment
         resp = client.post("/api/v1/expenses", json={
             "site_id": active_site.id,
             "supplier_id": supplier.id,
@@ -378,6 +385,7 @@ class TestExpenseCreate:
         self, client, operator_token, active_site, supplier, category,
         active_assignment,
     ):
+        _ = active_assignment
         resp = client.post("/api/v1/expenses", json={
             "site_id": active_site.id,
             "supplier_id": supplier.id,
@@ -410,6 +418,7 @@ class TestExpenseCreate:
         self, client, operator_token, active_site, supplier, category,
         active_assignment,
     ):
+        _ = active_assignment
         resp = client.post("/api/v1/expenses", json={
             "site_id": active_site.id,
             "supplier_id": supplier.id,
@@ -423,6 +432,7 @@ class TestExpenseCreate:
         self, client, operator_token, active_site, supplier, category,
         active_assignment,
     ):
+        _ = active_assignment
         resp = client.post("/api/v1/expenses", json={
             "site_id": active_site.id,
             "supplier_id": supplier.id,

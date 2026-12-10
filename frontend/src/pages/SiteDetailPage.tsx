@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useNavigate, useParams } from 'react-router-dom';
 import {
   Button,
@@ -34,6 +34,7 @@ export function SiteDetailPage() {
   const [operators, setOperators] = useState<UserOut[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const loadRequestId = useRef(0);
 
   // Modal states
   const [editSiteOpen, setEditSiteOpen] = useState(false);
@@ -51,28 +52,57 @@ export function SiteDetailPage() {
   const [endConfirmAssign, setEndConfirmAssign] = useState<AssignmentOut | null>(null);
   const [endingAssign, setEndingAssign] = useState(false);
 
-  async function loadAll() {
-    setLoading(true);
-    setError(null);
-    try {
-      const [siteData, budgetData, assignData, usersData] = await Promise.all([
-        getSite(numericId),
-        getBudget(numericId),
-        listAssignments(numericId),
-        listUsers(),
-      ]);
+  const fetchSiteData = useCallback(
+    () => Promise.all([
+      getSite(numericId),
+      getBudget(numericId),
+      listAssignments(numericId),
+      listUsers(),
+    ]),
+    [numericId]
+  );
+
+  const applySiteData = useCallback(
+    ([siteData, budgetData, assignData, usersData]: Awaited<ReturnType<typeof fetchSiteData>>) => {
       setSite(siteData);
       setBudget(budgetData);
       setAssignments(assignData);
       setOperators(usersData.filter((u) => u.role === 'SITE_OPERATOR' && u.is_active));
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load site');
-    } finally {
+      setError(null);
       setLoading(false);
-    }
-  }
+    },
+    []
+  );
 
-  useEffect(() => { void loadAll(); }, [numericId]);
+  const loadAll = useCallback(async () => {
+    const requestId = ++loadRequestId.current;
+    setLoading(true);
+    setError(null);
+    try {
+      const data = await fetchSiteData();
+      if (requestId === loadRequestId.current) applySiteData(data);
+    } catch (err) {
+      if (requestId === loadRequestId.current) {
+        setError(err instanceof Error ? err.message : 'Failed to load site');
+        setLoading(false);
+      }
+    }
+  }, [applySiteData, fetchSiteData]);
+
+  useEffect(() => {
+    const requestId = ++loadRequestId.current;
+    fetchSiteData()
+      .then((data) => {
+        if (requestId === loadRequestId.current) applySiteData(data);
+      })
+      .catch((err: unknown) => {
+        if (requestId === loadRequestId.current) {
+          setError(err instanceof Error ? err.message : 'Failed to load site');
+          setLoading(false);
+        }
+      });
+    return () => { loadRequestId.current += 1; };
+  }, [applySiteData, fetchSiteData]);
 
   async function handleDeactivate() {
     setDeactivating(true);

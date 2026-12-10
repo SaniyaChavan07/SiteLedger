@@ -13,10 +13,9 @@ Isolation strategy (SQLAlchemy 2.x compatible):
 SQLAlchemy 2.x note: Session(bind=connection) is removed. We use
 Session(bind=engine) and manage isolation via explicit rollback.
 """
-
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, event, text
+from sqlalchemy import create_engine, event
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
@@ -373,6 +372,7 @@ def approved_expense(db, active_site, supplier, category, operator_user, admin_u
 @pytest.fixture()
 def second_operator(db, admin_user) -> User:
     """A second operator user with no site assignments."""
+    _ = admin_user
     user = User(
         full_name="Second Operator",
         email="op2@test.example.com",

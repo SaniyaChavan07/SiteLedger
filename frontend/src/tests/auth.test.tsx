@@ -3,7 +3,7 @@ import type { ReactNode } from 'react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import * as authApi from '../api/authApi';
-import { clearToken, getToken, setToken } from '../api/apiClient';
+import { getToken } from '../api/apiClient';
 import { AuthProvider } from '../auth/AuthProvider';
 import { useAuth } from '../auth/useAuth';
 import {

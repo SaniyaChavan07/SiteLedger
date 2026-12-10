@@ -14,6 +14,7 @@ from app.schemas.suppliers import (
     SupplierOut,
     SupplierUpdate,
 )
+from app.services import audit_service
 
 router = APIRouter(prefix="/api/v1", tags=["Suppliers & Categories"])
 
@@ -31,6 +32,16 @@ def create_supplier(
 
     supplier = Supplier(**payload.model_dump())
     db.add(supplier)
+    db.flush()  # get supplier.id before audit
+    audit_service.log(
+        db,
+        actor_user_id=admin.id,
+        action=audit_service.SUPPLIER_CREATED,
+        entity_type="supplier",
+        entity_id=supplier.id,
+        description=f"Supplier '{supplier.name}' created",
+        metadata={"id": supplier.id, "name": supplier.name},
+    )
     db.commit()
     db.refresh(supplier)
     return supplier
@@ -38,9 +49,10 @@ def create_supplier(
 
 @router.get("/suppliers", response_model=list[SupplierOut])
 def list_suppliers(
-    current_user: CurrentUser,
+    _current_user: CurrentUser,
     db: Annotated[Session, Depends(get_db)],
 ):
+    _ = _current_user
     return db.query(Supplier).order_by(Supplier.id).all()
 
 
@@ -48,16 +60,27 @@ def list_suppliers(
 def update_supplier(
     supplier_id: int,
     payload: SupplierUpdate,
-    admin: AdminUser,
+    _admin: AdminUser,
     db: Annotated[Session, Depends(get_db)],
 ):
+    _ = _admin
     supplier = db.get(Supplier, supplier_id)
     if supplier is None:
         raise HTTPException(status_code=404, detail="Supplier not found")
 
+    changed_fields = list(payload.model_dump(exclude_unset=True).keys())
     for field, value in payload.model_dump(exclude_unset=True).items():
         setattr(supplier, field, value)
 
+    audit_service.log(
+        db,
+        actor_user_id=_admin.id,
+        action=audit_service.SUPPLIER_UPDATED,
+        entity_type="supplier",
+        entity_id=supplier.id,
+        description=f"Supplier '{supplier.name}' updated (fields: {', '.join(changed_fields) or 'none'})",
+        metadata={"id": supplier.id, "name": supplier.name},
+    )
     db.commit()
     db.refresh(supplier)
     return supplier
@@ -70,9 +93,10 @@ def update_supplier(
 )
 def create_category(
     payload: CategoryCreate,
-    admin: AdminUser,
+    _admin: AdminUser,
     db: Annotated[Session, Depends(get_db)],
 ):
+    _ = _admin
     # Validate site_type_id if provided
     if payload.site_type_id is not None:
         site_type = db.get(SiteType, payload.site_type_id)
@@ -98,7 +122,8 @@ def create_category(
 
 @router.get("/expense-categories", response_model=list[CategoryOut])
 def list_categories(
-    current_user: CurrentUser,
+    _current_user: CurrentUser,
     db: Annotated[Session, Depends(get_db)],
 ):
+    _ = _current_user
     return db.query(ExpenseCategory).order_by(ExpenseCategory.id).all()
