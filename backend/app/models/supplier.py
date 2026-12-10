@@ -1,9 +1,13 @@
 from datetime import datetime
+from typing import TYPE_CHECKING
 
 from sqlalchemy import Boolean, DateTime, String, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.session import Base
+
+if TYPE_CHECKING:
+    from app.models.expense import Expense
 
 
 class Supplier(Base):
@@ -23,4 +27,4 @@ class Supplier(Base):
         server_default=func.now(),
     )
 
-    expenses: Mapped[list["Expense"]] = relationship(back_populates="supplier")  # noqa: F821
+    expenses: Mapped[list["Expense"]] = relationship(back_populates="supplier")

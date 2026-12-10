@@ -5,6 +5,6 @@ import { useFetch } from './useFetch';
 import type { FetchState } from './useFetch';
 
 export function useAdminDashboard(): FetchState<AdminDashboardData> {
-  const fetcher = useCallback(fetchAdminDashboard, []);
+  const fetcher = useCallback(() => fetchAdminDashboard(), []);
   return useFetch<AdminDashboardData>(fetcher);
 }

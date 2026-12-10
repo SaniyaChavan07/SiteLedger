@@ -1,9 +1,14 @@
 from datetime import datetime
+from typing import TYPE_CHECKING
 
 from sqlalchemy import Boolean, DateTime, ForeignKey, Index, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.session import Base
+
+if TYPE_CHECKING:
+    from app.models.site import Site
+    from app.models.user import User
 
 
 class SiteAssignment(Base):
@@ -57,12 +62,12 @@ class SiteAssignment(Base):
     )
 
     # ── Relationships ─────────────────────────────────────────────────────────
-    site: Mapped["Site"] = relationship(back_populates="assignments")  # noqa: F821
-    operator: Mapped["User"] = relationship(  # noqa: F821
+    site: Mapped["Site"] = relationship(back_populates="assignments")
+    operator: Mapped["User"] = relationship(
         back_populates="site_assignments",
         foreign_keys=[operator_id],
     )
-    assigning_admin: Mapped["User"] = relationship(  # noqa: F821
+    assigning_admin: Mapped["User"] = relationship(
         back_populates="assignments_made",
         foreign_keys=[assigned_by],
     )

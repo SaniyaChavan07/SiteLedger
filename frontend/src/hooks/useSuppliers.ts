@@ -5,6 +5,6 @@ import { useFetch } from './useFetch';
 import type { FetchState } from './useFetch';
 
 export function useSuppliers(): FetchState<SupplierOut[]> {
-  const fetcher = useCallback(listSuppliers, []);
+  const fetcher = useCallback(() => listSuppliers(), []);
   return useFetch<SupplierOut[]>(fetcher);
 }

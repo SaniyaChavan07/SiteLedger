@@ -46,4 +46,12 @@ class AssignmentOut(BaseModel):
     assigned_at: datetime
     ended_at: datetime | None
     is_active: bool
+    site_name: str | None = None
+    operator_name: str | None = None
     model_config = {"from_attributes": True}
+
+
+class UserDetailOut(UserOut):
+    """Admin-only user detail: profile + assignment history."""
+    current_assignments: list[AssignmentOut] = []
+    assignment_history: list[AssignmentOut] = []

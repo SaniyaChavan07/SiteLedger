@@ -1,9 +1,15 @@
 from datetime import datetime
+from typing import TYPE_CHECKING
 
 from sqlalchemy import DateTime, ForeignKey, Integer, String, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.session import Base
+
+if TYPE_CHECKING:
+    from app.models.expense import Expense
+    from app.models.payment import Payment
+    from app.models.user import User
 
 
 class Attachment(Base):
@@ -51,9 +57,9 @@ class Attachment(Base):
         server_default=func.now(),
     )
 
-    expense: Mapped["Expense"] = relationship(back_populates="attachments")  # noqa: F821
-    uploader: Mapped["User"] = relationship(foreign_keys=[uploaded_by])  # noqa: F821
-    payment: Mapped["Payment | None"] = relationship(  # noqa: F821
+    expense: Mapped["Expense"] = relationship(back_populates="attachments")
+    uploader: Mapped["User"] = relationship(foreign_keys=[uploaded_by])
+    payment: Mapped["Payment | None"] = relationship(
         back_populates="proof_attachments",
         foreign_keys=[payment_id],
     )

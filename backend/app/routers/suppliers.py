@@ -1,12 +1,14 @@
 ﻿from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
+from sqlalchemy import and_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.db.session import get_db
 from app.dependencies import AdminUser, CurrentUser
 from app.models import ExpenseCategory, Supplier, SiteType
+from app.schemas.pagination import PaginatedResponse
 from app.schemas.suppliers import (
     CategoryCreate,
     CategoryOut,
@@ -14,8 +16,34 @@ from app.schemas.suppliers import (
     SupplierOut,
     SupplierUpdate,
 )
+from app.services import audit_service
+from app.services.pagination import (
+    PageParams,
+    SortSpec,
+    get_page_params,
+    paginate,
+)
 
 router = APIRouter(prefix="/api/v1", tags=["Suppliers & Categories"])
+
+SUPPLIER_SORT_ALLOWLIST: dict = {
+    "name": Supplier.name,
+    "created_at": Supplier.created_at,
+    "id": Supplier.id,
+}
+
+CATEGORY_SORT_ALLOWLIST: dict = {
+    "name": ExpenseCategory.name,
+    "created_at": ExpenseCategory.created_at,
+    "id": ExpenseCategory.id,
+}
+
+
+def _get_sort_spec(
+    sort: str | None = Query(None, description="Sort field alias"),
+    order: str = Query("asc", pattern="^(asc|desc)$", description="Sort direction"),
+) -> SortSpec:
+    return SortSpec(sort=sort, order=order)
 
 
 @router.post("/suppliers", response_model=SupplierOut, status_code=status.HTTP_201_CREATED)
@@ -31,33 +59,81 @@ def create_supplier(
 
     supplier = Supplier(**payload.model_dump())
     db.add(supplier)
+    db.flush()  # get supplier.id before audit
+    audit_service.log(
+        db,
+        actor_user_id=admin.id,
+        action=audit_service.SUPPLIER_CREATED,
+        entity_type="supplier",
+        entity_id=supplier.id,
+        description=f"Supplier '{supplier.name}' created",
+        metadata={"id": supplier.id, "name": supplier.name},
+    )
     db.commit()
     db.refresh(supplier)
     return supplier
 
 
-@router.get("/suppliers", response_model=list[SupplierOut])
+@router.get("/suppliers", response_model=PaginatedResponse[SupplierOut])
 def list_suppliers(
-    current_user: CurrentUser,
+    _current_user: CurrentUser,
     db: Annotated[Session, Depends(get_db)],
+    page_params: Annotated[PageParams, Depends(get_page_params)],
+    sort: Annotated[SortSpec, Depends(_get_sort_spec)],
+    search: str | None = Query(None, description="Filter by name (case-insensitive substring)"),
+    is_active: bool | None = Query(None, description="Filter by is_active"),
 ):
-    return db.query(Supplier).order_by(Supplier.id).all()
+    """
+    Paginated supplier list. Any authenticated user can read; only Admin can create/update.
+    Filters: search (name ilike), is_active.
+    Sort allowlist: name, created_at, id.
+    """
+    _ = _current_user
+    stmt = select(Supplier)
+
+    conditions = []
+    if search is not None:
+        conditions.append(Supplier.name.ilike(f"%{search}%"))
+    if is_active is not None:
+        conditions.append(Supplier.is_active.is_(is_active))
+    if conditions:
+        stmt = stmt.where(and_(*conditions))
+
+    return paginate(
+        stmt,
+        page=page_params.page,
+        page_size=page_params.page_size,
+        sort=sort,
+        allowlist=SUPPLIER_SORT_ALLOWLIST,
+        session=db,
+    )
 
 
 @router.patch("/suppliers/{supplier_id}", response_model=SupplierOut)
 def update_supplier(
     supplier_id: int,
     payload: SupplierUpdate,
-    admin: AdminUser,
+    _admin: AdminUser,
     db: Annotated[Session, Depends(get_db)],
 ):
+    _ = _admin
     supplier = db.get(Supplier, supplier_id)
     if supplier is None:
         raise HTTPException(status_code=404, detail="Supplier not found")
 
+    changed_fields = list(payload.model_dump(exclude_unset=True).keys())
     for field, value in payload.model_dump(exclude_unset=True).items():
         setattr(supplier, field, value)
 
+    audit_service.log(
+        db,
+        actor_user_id=_admin.id,
+        action=audit_service.SUPPLIER_UPDATED,
+        entity_type="supplier",
+        entity_id=supplier.id,
+        description=f"Supplier '{supplier.name}' updated (fields: {', '.join(changed_fields) or 'none'})",
+        metadata={"id": supplier.id, "name": supplier.name},
+    )
     db.commit()
     db.refresh(supplier)
     return supplier
@@ -70,9 +146,10 @@ def update_supplier(
 )
 def create_category(
     payload: CategoryCreate,
-    admin: AdminUser,
+    _admin: AdminUser,
     db: Annotated[Session, Depends(get_db)],
 ):
+    _ = _admin
     # Validate site_type_id if provided
     if payload.site_type_id is not None:
         site_type = db.get(SiteType, payload.site_type_id)
@@ -85,6 +162,16 @@ def create_category(
     try:
         category = ExpenseCategory(**payload.model_dump())
         db.add(category)
+        db.flush()  # get category.id before audit
+        audit_service.log(
+            db,
+            actor_user_id=_admin.id,
+            action=audit_service.CATEGORY_CREATED,
+            entity_type="expense_category",
+            entity_id=category.id,
+            description=f"Expense category '{category.name}' created",
+            metadata={"id": category.id, "name": category.name},
+        )
         db.commit()
         db.refresh(category)
         return category
@@ -96,9 +183,36 @@ def create_category(
         )
 
 
-@router.get("/expense-categories", response_model=list[CategoryOut])
+@router.get("/expense-categories", response_model=PaginatedResponse[CategoryOut])
 def list_categories(
-    current_user: CurrentUser,
+    _current_user: CurrentUser,
     db: Annotated[Session, Depends(get_db)],
+    page_params: Annotated[PageParams, Depends(get_page_params)],
+    sort: Annotated[SortSpec, Depends(_get_sort_spec)],
+    search: str | None = Query(None, description="Filter by name (case-insensitive substring)"),
+    is_active: bool | None = Query(None, description="Filter by is_active"),
 ):
-    return db.query(ExpenseCategory).order_by(ExpenseCategory.id).all()
+    """
+    Paginated expense category list. Any authenticated user can read.
+    Filters: search (name ilike), is_active.
+    Sort allowlist: name, created_at, id.
+    """
+    _ = _current_user
+    stmt = select(ExpenseCategory)
+
+    conditions = []
+    if search is not None:
+        conditions.append(ExpenseCategory.name.ilike(f"%{search}%"))
+    if is_active is not None:
+        conditions.append(ExpenseCategory.is_active.is_(is_active))
+    if conditions:
+        stmt = stmt.where(and_(*conditions))
+
+    return paginate(
+        stmt,
+        page=page_params.page,
+        page_size=page_params.page_size,
+        sort=sort,
+        allowlist=CATEGORY_SORT_ALLOWLIST,
+        session=db,
+    )

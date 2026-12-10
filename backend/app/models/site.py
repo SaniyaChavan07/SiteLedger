@@ -1,10 +1,18 @@
 from datetime import datetime
 from decimal import Decimal
+from typing import TYPE_CHECKING
 
 from sqlalchemy import Boolean, DateTime, ForeignKey, Numeric, String, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.session import Base
+
+if TYPE_CHECKING:
+    from app.models.budget import Budget
+    from app.models.contract import Contract
+    from app.models.expense import Expense
+    from app.models.site_assignment import SiteAssignment
+    from app.models.site_type import SiteType
 
 
 class Site(Base):
@@ -27,12 +35,12 @@ class Site(Base):
         server_default=func.now(),
     )
 
-    site_type: Mapped["SiteType"] = relationship(back_populates="sites")  # noqa: F821
+    site_type: Mapped["SiteType"] = relationship(back_populates="sites")
 
-    assignments: Mapped[list["SiteAssignment"]] = relationship(  # noqa: F821
+    assignments: Mapped[list["SiteAssignment"]] = relationship(
         back_populates="site",
         order_by="SiteAssignment.assigned_at",
     )
-    expenses: Mapped[list["Expense"]] = relationship(back_populates="site")  # noqa: F821
-    budgets: Mapped[list["Budget"]] = relationship(back_populates="site")  # noqa: F821
-    contracts: Mapped[list["Contract"]] = relationship(back_populates="site")  # noqa: F821
+    expenses: Mapped[list["Expense"]] = relationship(back_populates="site")
+    budgets: Mapped[list["Budget"]] = relationship(back_populates="site")
+    contracts: Mapped[list["Contract"]] = relationship(back_populates="site")

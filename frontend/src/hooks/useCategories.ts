@@ -5,6 +5,6 @@ import { useFetch } from './useFetch';
 import type { FetchState } from './useFetch';
 
 export function useCategories(): FetchState<CategoryOut[]> {
-  const fetcher = useCallback(listCategories, []);
+  const fetcher = useCallback(() => listCategories(), []);
   return useFetch<CategoryOut[]>(fetcher);
 }

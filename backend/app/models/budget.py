@@ -1,10 +1,14 @@
 from datetime import datetime
 from decimal import Decimal
+from typing import TYPE_CHECKING
 
 from sqlalchemy import DateTime, ForeignKey, Numeric, Text, UniqueConstraint, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.session import Base
+
+if TYPE_CHECKING:
+    from app.models.site import Site
 
 
 class Budget(Base):
@@ -39,7 +43,7 @@ class Budget(Base):
         onupdate=func.now(),
     )
 
-    site: Mapped["Site"] = relationship(back_populates="budgets")  # noqa: F821
+    site: Mapped["Site"] = relationship(back_populates="budgets")
 
     __table_args__ = (
         UniqueConstraint("site_id", name="uq_budgets_site_id"),

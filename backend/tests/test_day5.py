@@ -4,10 +4,7 @@ Day 5 tests: submission, approvals, payments, dashboards, data security.
 from decimal import Decimal
 from datetime import date
 
-import pytest
-
 from app.models import (
-    Expense,
     ExpenseApprovalEvent,
     Payment,
     SiteAssignment,
@@ -140,6 +137,7 @@ class TestPendingQueue:
     def test_pending_excludes_draft(
         self, client, admin_token, draft_expense
     ):
+        _ = draft_expense
         resp = client.get("/api/v1/expenses/pending", headers=hdr(admin_token))
         assert resp.status_code == 200
         ids = [e["id"] for e in resp.json()]
@@ -321,6 +319,7 @@ class TestReturnExpense:
     def test_returned_expense_can_be_resubmitted(
         self, client, db, operator_token, admin_token, submitted_expense
     ):
+        _ = db
         # Admin returns it
         client.post(
             f"/api/v1/expenses/{submitted_expense.id}/return",
@@ -351,6 +350,7 @@ class TestRejectExpense:
     def test_reject_creates_event(
         self, client, db, admin_token, submitted_expense
     ):
+        _ = db
         client.post(
             f"/api/v1/expenses/{submitted_expense.id}/reject",
             json={"reason": "Fraud"},
@@ -399,6 +399,7 @@ class TestApprovalHistory:
     def test_admin_gets_approval_history(
         self, client, db, admin_token, approved_expense
     ):
+        _ = db
         resp = client.get(
             f"/api/v1/expenses/{approved_expense.id}/approval-history",
             headers=hdr(admin_token),
@@ -409,6 +410,7 @@ class TestApprovalHistory:
     def test_history_preserves_all_events(
         self, client, db, admin_token, operator_token, submitted_expense
     ):
+        _ = db
         # Return then resubmit then approve — 2 events total
         client.post(
             f"/api/v1/expenses/{submitted_expense.id}/return",
@@ -461,6 +463,7 @@ class TestInitialPaymentDuringApproval:
     def test_approve_with_partial_initial_payment(
         self, client, db, admin_token, submitted_expense
     ):
+        _ = db
         resp = client.post(
             f"/api/v1/expenses/{submitted_expense.id}/approve",
             json={
@@ -480,6 +483,7 @@ class TestInitialPaymentDuringApproval:
     def test_approve_with_full_initial_payment(
         self, client, db, admin_token, submitted_expense
     ):
+        _ = db
         resp = client.post(
             f"/api/v1/expenses/{submitted_expense.id}/approve",
             json={
@@ -685,6 +689,7 @@ class TestManualPayments:
     def test_payment_history_preserved(
         self, client, db, admin_token, approved_expense
     ):
+        _ = db
         client.post(
             f"/api/v1/expenses/{approved_expense.id}/payments",
             json={"amount": "1000.00", "payment_method": "CASH"},
@@ -811,6 +816,7 @@ class TestOperatorPaymentFieldLeakage:
     def test_operator_expense_list_has_no_payment_fields(
         self, client, operator_token, draft_expense
     ):
+        _ = draft_expense
         resp = client.get("/api/v1/expenses", headers=hdr(operator_token))
         assert resp.status_code == 200
         for exp in resp.json():
@@ -821,6 +827,7 @@ class TestOperatorPaymentFieldLeakage:
     def test_operator_expense_detail_has_no_payment_fields(
         self, client, operator_token, draft_expense
     ):
+        _ = draft_expense
         resp = client.get(
             f"/api/v1/expenses/{draft_expense.id}",
             headers=hdr(operator_token),
@@ -890,6 +897,7 @@ class TestAdminDashboard:
     def test_admin_dashboard_counts_submitted(
         self, client, admin_token, submitted_expense
     ):
+        _ = submitted_expense
         resp = client.get("/api/v1/dashboard/admin", headers=hdr(admin_token))
         assert resp.json()["pending_approval"] >= 1
 
@@ -941,6 +949,7 @@ class TestOperatorDashboard:
     def test_operator_dashboard_counts_own_expenses(
         self, client, operator_token, draft_expense
     ):
+        _ = draft_expense
         resp = client.get("/api/v1/dashboard/operator", headers=hdr(operator_token))
         assert resp.json()["draft_expenses"] >= 1
 
@@ -953,5 +962,6 @@ class TestOperatorDashboard:
     def test_operator_dashboard_counts_assigned_sites(
         self, client, operator_token, active_assignment
     ):
+        _ = active_assignment
         resp = client.get("/api/v1/dashboard/operator", headers=hdr(operator_token))
         assert resp.json()["assigned_sites"] >= 1

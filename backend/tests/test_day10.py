@@ -9,10 +9,8 @@ import pytest
 
 from app.models import (
     Expense,
-    Payment,
     SiteAssignment,
     ApprovalStatus,
-    PaymentMode,
 )
 
 
@@ -304,6 +302,7 @@ class TestPaymentAuthorization:
         assert resp.status_code == 400
 
     def test_payment_on_returned_rejected(self, client, db, admin_token, submitted_expense, operator_token):
+        _ = (db, operator_token)
         # Return the expense
         client.post(
             f"/api/v1/expenses/{submitted_expense.id}/return",
@@ -318,6 +317,7 @@ class TestPaymentAuthorization:
         assert resp.status_code == 400
 
     def test_payment_on_rejected_expense_rejected(self, client, db, admin_token, submitted_expense):
+        _ = db
         client.post(
             f"/api/v1/expenses/{submitted_expense.id}/reject",
             json={"reason": "Duplicate"},
@@ -339,6 +339,7 @@ class TestOperatorPaymentDataLeakage:
     def test_operator_list_expenses_has_no_payment_fields(
         self, client, operator_token, draft_expense
     ):
+        _ = draft_expense
         resp = client.get("/api/v1/expenses", headers=hdr(operator_token))
         assert resp.status_code == 200
         for exp in resp.json():
@@ -461,6 +462,7 @@ class TestInitialPaymentNoDuplicates:
     def test_approve_with_initial_payment_creates_exactly_one_record(
         self, client, db, admin_token, submitted_expense
     ):
+        _ = db
         resp = client.post(
             f"/api/v1/expenses/{submitted_expense.id}/approve",
             json={
@@ -484,6 +486,7 @@ class TestInitialPaymentNoDuplicates:
     def test_approve_without_payment_creates_no_payment_record(
         self, client, db, admin_token, submitted_expense
     ):
+        _ = db
         client.post(
             f"/api/v1/expenses/{submitted_expense.id}/approve",
             json={},
@@ -554,6 +557,7 @@ class TestExpenseWorkflowRegression:
         self, client, db, admin_token, operator_token,
         active_site, supplier, category, active_assignment
     ):
+        _ = (db, active_assignment)
         # 1. Operator creates draft
         create = client.post("/api/v1/expenses", json={
             "site_id": active_site.id,
@@ -592,6 +596,7 @@ class TestExpenseWorkflowRegression:
     def test_return_edit_resubmit_workflow(
         self, client, db, admin_token, operator_token, submitted_expense
     ):
+        _ = db
         # Admin returns
         ret = client.post(
             f"/api/v1/expenses/{submitted_expense.id}/return",
@@ -629,6 +634,7 @@ class TestExpenseWorkflowRegression:
     def test_rejected_expense_cannot_receive_payment(
         self, client, db, admin_token, submitted_expense
     ):
+        _ = db
         # Reject
         client.post(
             f"/api/v1/expenses/{submitted_expense.id}/reject",

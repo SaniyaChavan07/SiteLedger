@@ -15,7 +15,6 @@ Fixture strategy:
 Run with:
     python -m pytest tests/test_models.py -v
 """
-
 from decimal import Decimal
 from datetime import date, datetime, timezone
 
@@ -38,6 +37,7 @@ from app.models import (
     ExpenseApprovalEvent, ApprovalDecision, PaymentMode,
     Payment,
     Attachment,
+    AuditLog, Notification,
 )
 
 # ── Unique suffix so re-runs don't collide with leftover data ─────────────────
@@ -183,18 +183,21 @@ class TestModelImports:
             User, SiteType, Site, SiteAssignment, Supplier,
             ExpenseCategory, Material, Contract, Budget,
             Expense, ExpenseItem, ExpenseApprovalEvent,
-            Payment, Attachment,
+            Payment, Attachment, AuditLog, Notification,
         ]
-        assert len(models) == 14
+        assert len(models) == 16
 
     def test_all_tables_registered_on_metadata(self):
         from app.db.session import Base
-        import app.models  # noqa: F401
+        from app import models
+
+        _ = models
         expected = {
             "users", "site_types", "sites", "site_assignments",
             "suppliers", "expense_categories", "materials",
             "contracts", "budgets", "expenses", "expense_items",
             "expense_approval_events", "payments", "attachments",
+            "audit_logs", "notifications",
         }
         assert expected == set(Base.metadata.tables.keys())
 
@@ -419,6 +422,7 @@ class TestPaymentConstraints:
 
 class TestCategoryConstraint:
     def test_duplicate_name_same_site_type_raises(self, fresh_db, site_type):
+        _ = site_type
         c1 = ExpenseCategory(name=f"Dup {_RUN}", site_type_id=site_type.id)
         fresh_db.add(c1)
         fresh_db.flush()
@@ -428,6 +432,7 @@ class TestCategoryConstraint:
             fresh_db.flush()
 
     def test_same_name_different_scope_allowed(self, fresh_db, site_type):
+        _ = site_type
         st2 = SiteType(name=f"T Road {_RUN}")
         fresh_db.add(st2)
         fresh_db.flush()

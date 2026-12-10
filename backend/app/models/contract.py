@@ -1,10 +1,15 @@
 from datetime import date, datetime
 from decimal import Decimal
+from typing import TYPE_CHECKING
 
 from sqlalchemy import Date, DateTime, ForeignKey, Numeric, String, Text, func
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from app.db.session import Base
+
+if TYPE_CHECKING:
+    from app.models.expense import Expense
+    from app.models.site import Site
 
 
 class Contract(Base):
@@ -36,5 +41,5 @@ class Contract(Base):
         server_default=func.now(),
     )
 
-    site: Mapped["Site"] = relationship(back_populates="contracts")  # noqa: F821
-    expenses: Mapped[list["Expense"]] = relationship(back_populates="contract")  # noqa: F821
+    site: Mapped["Site"] = relationship(back_populates="contracts")
+    expenses: Mapped[list["Expense"]] = relationship(back_populates="contract")
