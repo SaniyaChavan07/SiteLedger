@@ -9,29 +9,28 @@
  *   - The site itself is active (is_active=true)
  */
 
-import { useState } from 'react';
+import { useCallback, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { Button, ErrorBanner, PageHeader, Spinner } from '../../components';
-import { useSites } from '../../hooks/useSites';
+import { Button, ErrorBanner, PageHeader, Pagination, Spinner, TableFilters } from '../../components';
+import { listSitesPage } from '../../api/siteApi';
+import { useFetch } from '../../hooks/useFetch';
 import type { SiteOut } from '../../types/models';
 import { formatINR, siteTypeName } from '../../types/models';
 import './MySitesPage.css';
 import '../ManagementPage.css';
 
 export function MySitesPage() {
-  const { data: sites, loading, error, reload } = useSites();
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
   const [search, setSearch] = useState('');
+  const fetcher = useCallback(() => listSitesPage({
+    page,
+    page_size: pageSize,
+    search: search || undefined,
+  }), [page, pageSize, search]);
+  const { data, loading, error, reload } = useFetch(fetcher, [page, pageSize, search]);
+  const sites = data?.items ?? [];
   const navigate = useNavigate();
-
-  const filtered = (sites ?? []).filter((s) => {
-    if (!search.trim()) return true;
-    const q = search.toLowerCase();
-    return (
-      s.name.toLowerCase().includes(q) ||
-      s.site_code.toLowerCase().includes(q) ||
-      (s.address ?? '').toLowerCase().includes(q)
-    );
-  });
 
   return (
     <div className='mgmt-page'>
@@ -52,25 +51,12 @@ export function MySitesPage() {
       {error && <ErrorBanner message={error} onRetry={reload} />}
 
       {/* Search bar */}
-      <div className='my-sites__search-row'>
-        <input
-          className='form-input my-sites__search'
-          type='search'
-          placeholder='Search by site name, code or address…'
-          value={search}
-          onChange={(e) => setSearch(e.target.value)}
-          aria-label='Search sites'
-        />
-        {search && (
-          <button
-            className='btn btn--ghost btn--sm'
-            onClick={() => setSearch('')}
-            type='button'
-          >
-            Clear
-          </button>
-        )}
-      </div>
+      <TableFilters
+        search={search}
+        searchPlaceholder='Search sites'
+        onSearchChange={(value) => { setSearch(value); setPage(1); }}
+        onClear={() => { setSearch(''); setPage(1); }}
+      />
 
       {/* Loading */}
       {loading && (
@@ -80,7 +66,7 @@ export function MySitesPage() {
       )}
 
       {/* Empty state — no sites at all */}
-      {!loading && !error && (sites ?? []).length === 0 && (
+      {!loading && !error && sites.length === 0 && (
         <div className='my-sites__empty'>
           <p className='my-sites__empty-title'>No sites assigned</p>
           <p className='my-sites__empty-hint'>
@@ -90,7 +76,7 @@ export function MySitesPage() {
       )}
 
       {/* Empty state — search yielded nothing */}
-      {!loading && !error && (sites ?? []).length > 0 && filtered.length === 0 && (
+      {!loading && !error && data && data.total > 0 && sites.length === 0 && (
         <div className='my-sites__empty'>
           <p className='my-sites__empty-title'>No results</p>
           <p className='my-sites__empty-hint'>No sites match "{search}".</p>
@@ -98,9 +84,9 @@ export function MySitesPage() {
       )}
 
       {/* Site cards grid */}
-      {!loading && filtered.length > 0 && (
+      {!loading && sites.length > 0 && (
         <div className='my-sites__grid'>
-          {filtered.map((site) => (
+          {sites.map((site) => (
             <SiteCard
               key={site.id}
               site={site}
@@ -109,6 +95,7 @@ export function MySitesPage() {
           ))}
         </div>
       )}
+      {data && <Pagination page={data.page} pageSize={data.page_size} total={data.total} totalPages={data.total_pages} onPageChange={setPage} onPageSizeChange={(size) => { setPageSize(size); setPage(1); }} />}
     </div>
   );
 }

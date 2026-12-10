@@ -131,7 +131,7 @@ class TestPendingQueue:
     ):
         resp = client.get("/api/v1/expenses/pending", headers=hdr(admin_token))
         assert resp.status_code == 200
-        ids = [e["id"] for e in resp.json()]
+        ids = [e["id"] for e in resp.json()["items"]]
         assert submitted_expense.id in ids
 
     def test_pending_excludes_draft(
@@ -140,7 +140,7 @@ class TestPendingQueue:
         _ = draft_expense
         resp = client.get("/api/v1/expenses/pending", headers=hdr(admin_token))
         assert resp.status_code == 200
-        ids = [e["id"] for e in resp.json()]
+        ids = [e["id"] for e in resp.json()["items"]]
         assert draft_expense.id not in ids
 
     def test_pending_excludes_approved(
@@ -148,7 +148,7 @@ class TestPendingQueue:
     ):
         resp = client.get("/api/v1/expenses/pending", headers=hdr(admin_token))
         assert resp.status_code == 200
-        ids = [e["id"] for e in resp.json()]
+        ids = [e["id"] for e in resp.json()["items"]]
         assert approved_expense.id not in ids
 
     def test_operator_cannot_access_pending(
@@ -162,7 +162,7 @@ class TestPendingQueue:
     ):
         resp = client.get("/api/v1/expenses/pending", headers=hdr(admin_token))
         assert resp.status_code == 200
-        items = [e for e in resp.json() if e["id"] == submitted_expense.id]
+        items = [e for e in resp.json()["items"] if e["id"] == submitted_expense.id]
         assert len(items) == 1
         body = items[0]
         assert "total_paid" in body

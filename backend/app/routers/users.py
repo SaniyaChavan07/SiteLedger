@@ -18,7 +18,7 @@ from app.schemas.users import (
     UserDetailOut,
     UserOut,
 )
-from app.services import audit_service, lifecycle
+from app.services import audit_service, lifecycle, notification_service
 from app.services.pagination import (
     PageParams,
     SortSpec,
@@ -186,6 +186,15 @@ def create_assignment(
     if existing:
         existing.is_active = False
         existing.ended_at = datetime.now(timezone.utc)
+        notification_service.notify(
+            db,
+            recipient_user_ids=[existing.operator_id],
+            event_type=notification_service.ASSIGNMENT_ENDED,
+            title="Site assignment ended",
+            message=f"Your assignment to site #{site_id} has ended.",
+            entity_type="site",
+            entity_id=site_id,
+        )
 
     assignment = SiteAssignment(
         site_id=site_id,
@@ -208,6 +217,15 @@ def create_assignment(
                 "operator_id": operator.id,
                 "assignment_id": assignment.id,
             },
+        )
+        notification_service.notify(
+            db,
+            recipient_user_ids=[operator.id],
+            event_type=notification_service.SITE_ASSIGNED,
+            title=f"Assigned to {site.name}",
+            message=f"You have been assigned to site {site.name}.",
+            entity_type="site",
+            entity_id=site.id,
         )
         db.commit()
     except IntegrityError:
@@ -267,6 +285,15 @@ def end_assignment(
             "assignment_id": assignment.id,
             "ended_at": assignment.ended_at.isoformat(),
         },
+    )
+    notification_service.notify(
+        db,
+        recipient_user_ids=[assignment.operator_id],
+        event_type=notification_service.ASSIGNMENT_ENDED,
+        title="Site assignment ended",
+        message=f"Your assignment to site #{site_id} has ended.",
+        entity_type="site",
+        entity_id=site_id,
     )
     db.commit()
     db.refresh(assignment)

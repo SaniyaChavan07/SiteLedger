@@ -17,6 +17,7 @@
 
 import { apiFetch, getToken } from './apiClient';
 import type { AttachmentOut, PaymentCreate, PaymentOut } from '../types/expenses';
+import type { Paginated, PaginationQuery } from '../types/pagination';
 
 const BASE = '/api/v1/expenses';
 
@@ -43,6 +44,21 @@ export function recordPayment(
  */
 export function listPayments(expenseId: number): Promise<PaymentOut[]> {
   return apiFetch<PaymentOut[]>(`${BASE}/${expenseId}/payments`);
+}
+
+export function listAllPayments(query: PaginationQuery & {
+  expense_id?: number;
+  site_id?: number;
+  supplier_id?: number;
+  payment_mode?: string;
+  payment_date_from?: string;
+  payment_date_to?: string;
+}): Promise<Paginated<PaymentOut>> {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(query)) {
+    if (value !== undefined && value !== '') params.set(key, String(value));
+  }
+  return apiFetch(`/api/v1/payments?${params.toString()}`);
 }
 
 /**

@@ -6,21 +6,15 @@ Operator dashboard: personal activity summary — NO financial data.
 """
 
 from datetime import date
-from decimal import Decimal
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query
-from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from app.db.session import get_db
 from app.dependencies import AdminUser, OperatorUser
 from app.models import (
-    Expense,
-    Payment,
-    Site,
     SiteAssignment,
-    ApprovalStatus,
 )
 from app.schemas.dashboard import AdminChartsOut, OperatorChartsOut
 from app.schemas.expenses import AdminDashboardOut, OperatorDashboardOut

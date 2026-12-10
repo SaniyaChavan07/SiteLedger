@@ -18,6 +18,7 @@ import type {
   ApprovalEventOut,
   InitialPaymentIn,
 } from '../types/expenses';
+import type { Paginated, PaginationQuery } from '../types/pagination';
 
 const BASE = '/api/v1/expenses';
 
@@ -25,7 +26,17 @@ const BASE = '/api/v1/expenses';
 
 /** List expenses; the response shape depends on the authenticated user's role. */
 export function listExpenses<T extends OperatorExpenseOut = OperatorExpenseOut>(): Promise<T[]> {
-  return apiFetch<T[]>(BASE);
+  return apiFetch<Paginated<T>>(`${BASE}?page_size=100`).then((page) => page.items);
+}
+
+export function listExpensesPage<T extends OperatorExpenseOut = OperatorExpenseOut>(
+  query: PaginationQuery & Record<string, string | number | undefined>
+): Promise<Paginated<T>> {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(query)) {
+    if (value !== undefined && value !== '') params.set(key, String(value));
+  }
+  return apiFetch(`${BASE}?${params.toString()}`);
 }
 
 /** Get a single expense by ID.  Returns operator or admin view depending on role. */
@@ -135,8 +146,12 @@ export async function downloadAttachment(attachmentId: number): Promise<void> {
 // ── Admin-only calls ──────────────────────────────────────────────────────────
 
 /** Pending approval queue — SUBMITTED expenses only. */
-export function listPendingExpenses(skip = 0, limit = 50): Promise<AdminExpenseOut[]> {
-  return apiFetch<AdminExpenseOut[]>(`${BASE}/pending?skip=${skip}&limit=${limit}`);
+export function listPendingExpensesPage(page = 1, pageSize = 50): Promise<Paginated<AdminExpenseOut>> {
+  return apiFetch(`${BASE}/pending?page=${page}&page_size=${pageSize}`);
+}
+
+export function listPendingExpenses(): Promise<AdminExpenseOut[]> {
+  return listPendingExpensesPage(1, 50).then((page) => page.items);
 }
 
 /** Get a single expense with admin-level fields. */

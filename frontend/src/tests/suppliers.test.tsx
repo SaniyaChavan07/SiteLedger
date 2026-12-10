@@ -24,13 +24,13 @@ const MOCK_SUPPLIER = {
 
 describe('SuppliersPage', () => {
   it('shows supplier name', async () => {
-    vi.spyOn(supplierApi, 'listSuppliers').mockResolvedValue([MOCK_SUPPLIER]);
+    vi.spyOn(supplierApi, 'listSuppliersPage').mockResolvedValue({ items: [MOCK_SUPPLIER], total: 1, page: 1, page_size: 10, total_pages: 1 });
     render(<SuppliersPage />, { wrapper });
     await waitFor(() => expect(screen.getByText('Acme Corp')).toBeInTheDocument());
   });
 
   it('opens edit modal with supplier name pre-filled', async () => {
-    vi.spyOn(supplierApi, 'listSuppliers').mockResolvedValue([MOCK_SUPPLIER]);
+    vi.spyOn(supplierApi, 'listSuppliersPage').mockResolvedValue({ items: [MOCK_SUPPLIER], total: 1, page: 1, page_size: 10, total_pages: 1 });
     render(<SuppliersPage />, { wrapper });
     await waitFor(() => screen.getByText('Acme Corp'));
     await userEvent.click(screen.getByRole('button', { name: /edit/i }));

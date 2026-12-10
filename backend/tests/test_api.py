@@ -55,7 +55,7 @@ class TestSiteList:
     ):
         resp = client.get("/api/v1/sites", headers=hdr(admin_token))
         assert resp.status_code == 200
-        ids = [s["id"] for s in resp.json()]
+        ids = [s["id"] for s in resp.json()["items"]]
         assert active_site.id in ids
         assert inactive_site.id in ids
 
@@ -65,7 +65,7 @@ class TestSiteList:
         _ = active_assignment
         resp = client.get("/api/v1/sites", headers=hdr(operator_token))
         assert resp.status_code == 200
-        ids = [s["id"] for s in resp.json()]
+        ids = [s["id"] for s in resp.json()["items"]]
         assert active_site.id in ids
         assert inactive_site.id not in ids
 
@@ -75,7 +75,7 @@ class TestSiteList:
         _ = active_site
         resp = client.get("/api/v1/sites", headers=hdr(operator_token))
         assert resp.status_code == 200
-        assert resp.json() == []
+        assert resp.json()["items"] == []
 
 
 class TestSiteUpdate:
@@ -248,7 +248,7 @@ class TestSuppliers:
     ):
         resp = client.get("/api/v1/suppliers", headers=hdr(operator_token))
         assert resp.status_code == 200
-        assert any(s["id"] == supplier.id for s in resp.json())
+        assert any(s["id"] == supplier.id for s in resp.json()["items"])
 
     def test_update_supplier(self, client, admin_token, supplier):
         resp = client.patch(f"/api/v1/suppliers/{supplier.id}", json={
@@ -280,7 +280,7 @@ class TestCategories:
         resp = client.get("/api/v1/expense-categories",
                           headers=hdr(operator_token))
         assert resp.status_code == 200
-        assert any(c["id"] == category.id for c in resp.json())
+        assert any(c["id"] == category.id for c in resp.json()["items"])
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -467,7 +467,7 @@ class TestExpenseAccess:
     ):
         resp = client.get("/api/v1/expenses", headers=hdr(operator_token))
         assert resp.status_code == 200
-        ids = [e["id"] for e in resp.json()]
+        ids = [e["id"] for e in resp.json()["items"]]
         assert draft_expense.id in ids
 
     def test_operator_cannot_see_others_expense(
@@ -492,7 +492,7 @@ class TestExpenseAccess:
     ):
         resp = client.get("/api/v1/expenses", headers=hdr(admin_token))
         assert resp.status_code == 200
-        ids = [e["id"] for e in resp.json()]
+        ids = [e["id"] for e in resp.json()["items"]]
         assert draft_expense.id in ids
 
     def test_password_hash_not_in_expense_response(

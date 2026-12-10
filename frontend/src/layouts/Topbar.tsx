@@ -1,5 +1,6 @@
 import { useState, useRef, useEffect } from 'react';
 import { useAuth } from '../auth';
+import { NotificationBell } from '../components/NotificationBell';
 import './Topbar.css';
 
 interface TopbarProps {
@@ -41,6 +42,7 @@ export function Topbar({ pageTitle, onMenuToggle }: TopbarProps) {
       <h2 className='topbar__title'>{pageTitle}</h2>
 
       <div className='topbar__right'>
+        <NotificationBell />
         <div className='topbar__user-menu' ref={menuRef}>
           <button
             className='topbar__avatar'

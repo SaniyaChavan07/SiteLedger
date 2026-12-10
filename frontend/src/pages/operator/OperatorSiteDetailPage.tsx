@@ -27,13 +27,13 @@ import {
   DataTable,
   ErrorBanner,
   PageHeader,
+  Pagination,
   Spinner,
   StatusBadge,
 } from '../../components';
 import type { Column } from '../../components';
 import type { ExpenseStatus } from '../../components';
-import { getSite } from '../../api/siteApi';
-import { listExpenses } from '../../api/expenseApi';
+import { getSite, listSiteExpenses } from '../../api/siteApi';
 import type { SiteOut } from '../../types/models';
 import { formatDate, formatINR, siteTypeName } from '../../types/models';
 import type { OperatorExpenseOut } from '../../types/expenses';
@@ -150,6 +150,14 @@ export function OperatorSiteDetailPage() {
 
   const [site, setSite] = useState<SiteOut | null>(null);
   const [siteExpenses, setSiteExpenses] = useState<OperatorExpenseOut[]>([]);
+  const [expensePage, setExpensePage] = useState(1);
+  const [expensePageSize, setExpensePageSize] = useState(10);
+  const [expenseResult, setExpenseResult] = useState<{
+    total: number;
+    page: number;
+    page_size: number;
+    total_pages: number;
+  } | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadedSiteId, setLoadedSiteId] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -158,14 +166,23 @@ export function OperatorSiteDetailPage() {
   const [statusFilter, setStatusFilter] = useState('');
 
   const fetchSiteData = useCallback(
-    () => Promise.all([getSite(numericId), listExpenses()]),
-    [numericId]
+    () => Promise.all([
+      getSite(numericId),
+      listSiteExpenses<OperatorExpenseOut>(numericId, { page: expensePage, page_size: expensePageSize }),
+    ]),
+    [expensePage, expensePageSize, numericId]
   );
 
   const applySiteData = useCallback(
-    ([siteData, allExpenses]: Awaited<ReturnType<typeof fetchSiteData>>) => {
+    ([siteData, expenseData]: Awaited<ReturnType<typeof fetchSiteData>>) => {
       setSite(siteData);
-      setSiteExpenses(allExpenses.filter((e) => e.site_id === numericId));
+      setSiteExpenses(expenseData.items);
+      setExpenseResult({
+        total: expenseData.total,
+        page: expenseData.page,
+        page_size: expenseData.page_size,
+        total_pages: expenseData.total_pages,
+      });
       setError(null);
       setLoading(false);
       setLoadedSiteId(numericId);
@@ -301,6 +318,7 @@ export function OperatorSiteDetailPage() {
           <Button variant='secondary' size='sm' onClick={loadAll}>↻ Refresh</Button>
         }
       />
+      {expenseResult && <Pagination page={expenseResult.page} pageSize={expenseResult.page_size} total={expenseResult.total} totalPages={expenseResult.total_pages} onPageChange={setExpensePage} onPageSizeChange={(size) => { setExpensePageSize(size); setExpensePage(1); }} />}
 
       {error && <ErrorBanner message={error} />}
 

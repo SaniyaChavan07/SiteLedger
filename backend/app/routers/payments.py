@@ -13,7 +13,7 @@ Rules:
 - Operators cannot access this router at all.
 """
 
-from datetime import date, datetime, time, timezone
+from datetime import date
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
@@ -26,7 +26,7 @@ from app.models import Expense, Payment, PaymentMode, ApprovalStatus
 from app.schemas.expenses import PaymentCreate, PaymentOut
 from app.schemas.pagination import PaginatedResponse
 from app.services.financial import get_outstanding
-from app.services import audit_service
+from app.services import audit_service, notification_service
 from app.services.pagination import (
     PageParams,
     SortSpec,
@@ -108,6 +108,20 @@ def record_payment(
         entity_id=payment.id,
         description=f"Payment recorded against expense {expense.expense_number}",
         metadata={"expense_id": expense_id, "payment_id": payment.id},
+    )
+    notification_service.notify_admins(
+        db,
+        event_type=notification_service.PAYMENT_RECORDED,
+        title=f"Payment recorded for {expense.expense_number}",
+        message=f"A payment of {payment.amount} was recorded.",
+        entity_type="payment",
+        entity_id=payment.id,
+    )
+    notification_service.notify_operator_payment_generic(
+        db,
+        operator_user_id=expense.created_by,
+        expense_id=expense.id,
+        expense_number=expense.expense_number,
     )
     db.commit()
     db.refresh(payment)

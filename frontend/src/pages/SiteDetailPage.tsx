@@ -9,17 +9,29 @@ import {
   FormField,
   Modal,
   PageHeader,
+  Pagination,
   Spinner,
   StatCard,
+  StatusBadge,
 } from '../components';
 import type { Column } from '../components';
-import { getSite } from '../api/siteApi';
+import { getSite, getSiteSummary, listSiteActivity, listSiteExpenses } from '../api/siteApi';
 import { getBudget, createBudget, updateBudget } from '../api/budgetApi';
+import { ApiError } from '../api/apiClient';
 import { listAssignments, createAssignment, endAssignment } from '../api/assignmentApi';
 import { listUsers } from '../api/userApi';
 import { deactivateSite } from '../api/siteApi';
-import type { AssignmentOut, BudgetOut, SiteOut, UserOut } from '../types/models';
+import type {
+  AssignmentOut,
+  BudgetOut,
+  SiteOut,
+  SiteSummaryOut,
+  TimelineEventOut,
+  UserOut,
+} from '../types/models';
+import type { AdminExpenseOut } from '../types/expenses';
 import { formatDate, formatINR } from '../types/models';
+import { formatCurrency } from '../utils/currency';
 import { SiteFormModal } from './SiteFormModal';
 import './ManagementPage.css';
 
@@ -32,6 +44,24 @@ export function SiteDetailPage() {
   const [budget, setBudget] = useState<BudgetOut | null | undefined>(undefined);
   const [assignments, setAssignments] = useState<AssignmentOut[]>([]);
   const [operators, setOperators] = useState<UserOut[]>([]);
+  const [summary, setSummary] = useState<SiteSummaryOut | null>(null);
+  const [expensePage, setExpensePage] = useState(1);
+  const [expensePageSize, setExpensePageSize] = useState(10);
+  const [expenseHistory, setExpenseHistory] = useState<{
+    items: AdminExpenseOut[];
+    total: number;
+    page: number;
+    page_size: number;
+    total_pages: number;
+  } | null>(null);
+  const [activityPage, setActivityPage] = useState(1);
+  const [activityHistory, setActivityHistory] = useState<{
+    items: TimelineEventOut[];
+    total: number;
+    page: number;
+    page_size: number;
+    total_pages: number;
+  } | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const loadRequestId = useRef(0);
@@ -55,19 +85,28 @@ export function SiteDetailPage() {
   const fetchSiteData = useCallback(
     () => Promise.all([
       getSite(numericId),
-      getBudget(numericId),
+      getBudget(numericId).catch((err: unknown) => {
+        if (err instanceof ApiError && err.status === 404) return null;
+        throw err;
+      }),
       listAssignments(numericId),
       listUsers(),
+      getSiteSummary(numericId),
+      listSiteExpenses(numericId, { page: expensePage, page_size: expensePageSize }),
+      listSiteActivity(numericId, { page: activityPage, page_size: 10 }),
     ]),
-    [numericId]
+    [activityPage, expensePage, expensePageSize, numericId]
   );
 
   const applySiteData = useCallback(
-    ([siteData, budgetData, assignData, usersData]: Awaited<ReturnType<typeof fetchSiteData>>) => {
+    ([siteData, budgetData, assignData, usersData, summaryData, expenseData, activityData]: Awaited<ReturnType<typeof fetchSiteData>>) => {
       setSite(siteData);
       setBudget(budgetData);
       setAssignments(assignData);
       setOperators(usersData.filter((u) => u.role === 'SITE_OPERATOR' && u.is_active));
+      setSummary(summaryData);
+      setExpenseHistory(expenseData);
+      setActivityHistory(activityData);
       setError(null);
       setLoading(false);
     },
@@ -210,6 +249,22 @@ export function SiteDetailPage() {
     },
   ];
 
+  const expenseColumns: Column<AdminExpenseOut>[] = [
+    { key: 'number', header: 'Expense', render: (row) => <code>{row.expense_number}</code> },
+    { key: 'date', header: 'Created', render: (row) => formatDate(row.created_at) },
+    { key: 'status', header: 'Status', render: (row) => <StatusBadge status={row.approval_status as never} /> },
+    { key: 'amount', header: 'Amount', render: (row) => formatCurrency(row.total_amount) },
+    { key: 'paid', header: 'Paid', render: (row) => formatCurrency(row.total_paid) },
+    { key: 'outstanding', header: 'Outstanding', render: (row) => formatCurrency(row.outstanding) },
+  ];
+
+  const activityColumns: Column<TimelineEventOut>[] = [
+    { key: 'time', header: 'Time', render: (row) => formatDate(row.event_time) },
+    { key: 'event', header: 'Event', render: (row) => <strong>{row.event_type.replaceAll('_', ' ')}</strong> },
+    { key: 'actor', header: 'Actor', render: (row) => row.actor_description },
+    { key: 'description', header: 'Description', render: (row) => row.description },
+  ];
+
   if (loading && !site) {
     return <div style={{ display: 'flex', justifyContent: 'center', padding: '4rem' }}><Spinner size={40} /></div>;
   }
@@ -273,6 +328,43 @@ export function SiteDetailPage() {
           <Button size='sm' onClick={() => { setAssignError(''); setSelectedOperatorId(''); setAssignModalOpen(true); }}>
             Assign Operator
           </Button>
+        </div>
+
+        {summary && (
+          <div className='mgmt-section'>
+            <div className='mgmt-section__header'><h3 className='mgmt-section__title'>Expense history summary</h3></div>
+            <div className='mgmt-stats'>
+              <StatCard label='Total Expenses' value={summary.total_expense_count} />
+              <StatCard label='Approved' value={summary.approved_count} />
+              <StatCard label='Pending' value={summary.pending_count} />
+              <StatCard label='Rejected' value={summary.rejected_count} />
+              <StatCard label='Expense Total' value={formatCurrency(summary.total_expense_amount)} />
+            </div>
+            <DataTable
+              columns={[
+                { key: 'supplier', header: 'Supplier', render: (row) => row.supplier_name },
+                { key: 'count', header: 'Expenses', render: (row) => row.expense_count },
+                { key: 'total', header: 'Total', render: (row) => formatCurrency(row.total_amount) },
+                { key: 'paid', header: 'Paid', render: (row) => formatCurrency(row.paid_total) },
+                { key: 'outstanding', header: 'Outstanding', render: (row) => formatCurrency(row.outstanding_total) },
+              ]}
+              rows={summary.supplier_summary}
+              rowKey={(row) => row.supplier_id}
+              emptyMessage='No supplier expense history.'
+            />
+          </div>
+        )}
+
+        <div className='mgmt-section'>
+          <div className='mgmt-section__header'><h3 className='mgmt-section__title'>Expense history</h3></div>
+          <DataTable columns={expenseColumns} rows={expenseHistory?.items ?? []} loading={loading} rowKey={(row) => row.id} emptyMessage='No expenses for this site.' />
+          {expenseHistory && <Pagination page={expenseHistory.page} pageSize={expenseHistory.page_size} total={expenseHistory.total} totalPages={expenseHistory.total_pages} onPageChange={setExpensePage} onPageSizeChange={(size) => { setExpensePageSize(size); setExpensePage(1); }} />}
+        </div>
+
+        <div className='mgmt-section'>
+          <div className='mgmt-section__header'><h3 className='mgmt-section__title'>Site activity</h3></div>
+          <DataTable columns={activityColumns} rows={activityHistory?.items ?? []} loading={loading} rowKey={(row) => `${row.event_type}-${row.entity_id}-${row.event_time}`} emptyMessage='No activity recorded.' />
+          {activityHistory && <Pagination page={activityHistory.page} pageSize={activityHistory.page_size} total={activityHistory.total} totalPages={activityHistory.total_pages} onPageChange={setActivityPage} onPageSizeChange={() => undefined} />}
         </div>
         <DataTable
           columns={assignmentColumns}

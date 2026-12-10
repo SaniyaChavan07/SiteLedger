@@ -21,6 +21,12 @@ import {
   SitesPage,
   SuppliersPage,
   UsersPage,
+  ActivityPage,
+  NotificationsPage,
+  ReportsPage,
+  UserDetailPage,
+  AssignmentHistoryPage,
+  PaymentLedgerPage,
 } from './pages';
 import './App.css';
 
@@ -48,6 +54,8 @@ export default function App() {
                 <Route path='sites'               element={<SitesPage />} />
                 <Route path='sites/:siteId'        element={<SiteDetailPage />} />
                 <Route path='users'               element={<UsersPage />} />
+                <Route path='users/:userId'        element={<UserDetailPage />} />
+                <Route path='assignments'          element={<AssignmentHistoryPage />} />
                 <Route path='suppliers'           element={<SuppliersPage />} />
                 <Route path='categories'          element={<CategoriesPage />} />
                 <Route path='expenses'            element={<AdminExpensesPage />} />
@@ -55,7 +63,11 @@ export default function App() {
                 <Route path='approvals'           element={<AdminPendingPage />} />
                 <Route path='approvals/:id'       element={<AdminExpenseReviewPage />} />
                 <Route path='payments'            element={<AdminPaymentsPage />} />
+                <Route path='payments/ledger'     element={<PaymentLedgerPage />} />
                 <Route path='payments/:expenseId' element={<AdminPaymentsPage />} />
+                <Route path='reports'             element={<ReportsPage />} />
+                <Route path='activity'             element={<ActivityPage />} />
+                <Route path='notifications'        element={<NotificationsPage />} />
               </Route>
             </Route>
           </Route>
@@ -71,6 +83,9 @@ export default function App() {
                 <Route path='my-expenses/new'         element={<ExpenseFormPage />} />
                 <Route path='my-expenses/:id'         element={<ExpenseDetailPage />} />
                 <Route path='my-expenses/:id/edit'    element={<ExpenseFormPage />} />
+                <Route path='reports'                 element={<ReportsPage />} />
+                <Route path='activity'                element={<ActivityPage />} />
+                <Route path='notifications'           element={<NotificationsPage />} />
               </Route>
             </Route>
           </Route>

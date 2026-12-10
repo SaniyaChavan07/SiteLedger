@@ -1,3 +1,4 @@
+# pyright: reportUnusedVariable=false
 """
 Report service: aggregated report queries for the reports router.
 
@@ -191,6 +192,7 @@ def supplier_expenses_report(
     Rows: [{supplier_id, supplier_name, expense_count, total_amount}]
     total_amount stripped for operators.
     """
+    _ = (payment_status, payment_date_from, payment_date_to)
     q = (
         db.query(
             Supplier.id.label("supplier_id"),
@@ -252,6 +254,7 @@ def category_expenses_report(
     Rows: [{category_id, category_name, expense_count, total_amount}]
     total_amount stripped for operators.
     """
+    _ = (payment_status, payment_date_from, payment_date_to)
     q = (
         db.query(
             ExpenseCategory.id.label("category_id"),
@@ -313,6 +316,7 @@ def monthly_expenses_report(
     Rows: [{month: "YYYY-MM", expense_count, total_amount}]
     total_amount stripped for operators.
     """
+    _ = (payment_status, payment_date_from, payment_date_to)
     year_col = func.extract("year", Expense.created_at).label("year")
     month_col = func.extract("month", Expense.created_at).label("month")
 
@@ -377,6 +381,7 @@ def approval_status_report(
     Rows: [{status, count, total_amount}]
     total_amount stripped for operators.
     """
+    _ = (payment_status, payment_date_from, payment_date_to)
     q = (
         db.query(
             Expense.approval_status.label("status"),
@@ -436,6 +441,7 @@ def site_operator_activity_report(
             expense_count, submitted_count, approved_count}]
     Operators see only their own records.
     """
+    _ = (payment_status, payment_date_from, payment_date_to)
     q = (
         db.query(
             Site.id.label("site_id"),
@@ -504,6 +510,7 @@ def payment_history_report(
     Rows: [{expense_id, expense_number, site_name, supplier_name,
             payment_date, payment_mode, amount, reference_number}]
     """
+    _ = payment_status
     q = (
         db.query(
             Expense.id.label("expense_id"),
@@ -576,6 +583,7 @@ def outstanding_payments_report(
             total_amount, paid_total, outstanding}]
     Only returns APPROVED expenses that have an outstanding balance > 0.
     """
+    _ = (approval_status, payment_status, payment_date_from, payment_date_to)
     paid_subq = (
         db.query(
             Payment.expense_id.label("expense_id"),

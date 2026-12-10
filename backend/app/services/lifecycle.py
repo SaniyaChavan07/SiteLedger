@@ -49,6 +49,7 @@ def deactivate_site(db: Session, *, site_id: int, admin: User) -> Site:
     if not site.is_active:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Site is already inactive")
 
+    savepoint = db.begin_nested()
     try:
         now = datetime.now(timezone.utc)
 
@@ -85,6 +86,16 @@ def deactivate_site(db: Session, *, site_id: int, admin: User) -> Site:
                 "ended_assignment_ids": ended_assignment_ids,
             },
         )
+        for assignment in active_assignments:
+            notification_service.notify(
+                db,
+                recipient_user_ids=[assignment.operator_id],
+                event_type=notification_service.ASSIGNMENT_ENDED,
+                title="Site assignment ended",
+                message="Your active site assignment has ended because your account was deactivated.",
+                entity_type="site",
+                entity_id=assignment.site_id,
+            )
 
         if operator_ids:
             notification_service.notify(
@@ -104,10 +115,10 @@ def deactivate_site(db: Session, *, site_id: int, admin: User) -> Site:
         db.refresh(site)
         return site
     except HTTPException:
-        db.rollback()
+        savepoint.rollback()
         raise
     except Exception:
-        db.rollback()
+        savepoint.rollback()
         raise
 
 
@@ -161,6 +172,8 @@ def deactivate_user(db: Session, *, user_id: int, admin: User) -> User:
             detail="Cannot deactivate another admin account",
         )
 
+    savepoint = db.begin_nested()
+    savepoint = db.begin_nested()
     try:
         now = datetime.now(timezone.utc)
 
@@ -199,10 +212,10 @@ def deactivate_user(db: Session, *, user_id: int, admin: User) -> User:
         db.refresh(user)
         return user
     except HTTPException:
-        db.rollback()
+        savepoint.rollback()
         raise
     except Exception:
-        db.rollback()
+        savepoint.rollback()
         raise
 
 
@@ -225,6 +238,7 @@ def reactivate_user(db: Session, *, user_id: int, admin: User) -> User:
     if user.is_active:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="User is already active")
 
+    savepoint = db.begin_nested()
     try:
         user.is_active = True
 
@@ -246,8 +260,8 @@ def reactivate_user(db: Session, *, user_id: int, admin: User) -> User:
         db.refresh(user)
         return user
     except HTTPException:
-        db.rollback()
+        savepoint.rollback()
         raise
     except Exception:
-        db.rollback()
+        savepoint.rollback()
         raise

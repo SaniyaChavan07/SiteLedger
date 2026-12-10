@@ -21,3 +21,9 @@ export {
 
 // Operator My Sites
 export { MySitesPage, OperatorSiteDetailPage } from './operator';
+export { ActivityPage } from './ActivityPage';
+export { NotificationsPage } from './NotificationsPage';
+export { ReportsPage } from './ReportsPage';
+export { UserDetailPage } from './UserDetailPage';
+export { AssignmentHistoryPage } from './AssignmentHistoryPage';
+export { PaymentLedgerPage } from './PaymentLedgerPage';

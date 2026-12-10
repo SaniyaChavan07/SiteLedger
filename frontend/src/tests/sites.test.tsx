@@ -25,19 +25,19 @@ const MOCK_SITE = {
 
 describe('SitesPage', () => {
   it('shows site name in table after load', async () => {
-    vi.spyOn(siteApi, 'listSites').mockResolvedValue([MOCK_SITE]);
+    vi.spyOn(siteApi, 'listSitesPage').mockResolvedValue({ items: [MOCK_SITE], total: 1, page: 1, page_size: 10, total_pages: 1 });
     render(<SitesPage />, { wrapper });
     await waitFor(() => expect(screen.getByText('Alpha Site')).toBeInTheDocument());
   });
 
   it('shows empty state when no sites', async () => {
-    vi.spyOn(siteApi, 'listSites').mockResolvedValue([]);
+    vi.spyOn(siteApi, 'listSitesPage').mockResolvedValue({ items: [], total: 0, page: 1, page_size: 10, total_pages: 0 });
     render(<SitesPage />, { wrapper });
     await waitFor(() => expect(screen.getByText(/no sites yet/i)).toBeInTheDocument());
   });
 
   it('shows error banner on failure', async () => {
-    vi.spyOn(siteApi, 'listSites').mockRejectedValue(new Error('Network error'));
+    vi.spyOn(siteApi, 'listSitesPage').mockRejectedValue(new Error('Network error'));
     render(<SitesPage />, { wrapper });
     await waitFor(() => expect(screen.getByText('Network error')).toBeInTheDocument());
   });

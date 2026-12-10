@@ -4,20 +4,23 @@
  * Clicking a row navigates to the AdminExpenseReviewPage.
  */
 
-import { useCallback } from 'react';
+import { useCallback, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { DataTable, ErrorBanner, PageHeader } from '../../components';
+import { DataTable, ErrorBanner, PageHeader, Pagination } from '../../components';
 import type { Column } from '../../components';
-import { listPendingExpenses } from '../../api/expenseApi';
+import { listPendingExpensesPage } from '../../api/expenseApi';
 import type { AdminExpenseOut } from '../../types/expenses';
+import type { Paginated } from '../../types/pagination';
 import { useFetch } from '../../hooks/useFetch';
 import { formatINR, formatDate } from '../../types/models';
 import '../ManagementPage.css';
 
 export function AdminPendingPage() {
   const navigate = useNavigate();
-  const fetcher = useCallback(() => listPendingExpenses(), []);
-  const { data, loading, error, reload } = useFetch<AdminExpenseOut[]>(fetcher);
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
+  const fetcher = useCallback(() => listPendingExpensesPage(page, pageSize), [page, pageSize]);
+  const { data, loading, error, reload } = useFetch<Paginated<AdminExpenseOut>>(fetcher, [page, pageSize]);
 
   const columns: Column<AdminExpenseOut>[] = [
     {
@@ -86,17 +89,18 @@ export function AdminPendingPage() {
       <div className='mgmt-section'>
         <div className='mgmt-section__header'>
           <h3 className='mgmt-section__title'>
-            Submitted Expenses {data ? `(${data.length})` : ''}
+            Submitted Expenses {data ? `(${data.total})` : ''}
           </h3>
         </div>
         <DataTable
           columns={columns}
-          rows={data ?? []}
+          rows={data?.items ?? []}
           loading={loading}
           rowKey={(r) => r.id}
           onRowClick={(r) => navigate(`/admin/approvals/${r.id}`)}
           emptyMessage='No expenses pending approval.'
         />
+        {data && <Pagination page={data.page} pageSize={data.page_size} total={data.total} totalPages={data.total_pages} onPageChange={setPage} onPageSizeChange={(size) => { setPageSize(size); setPage(1); }} />}
       </div>
     </div>
   );

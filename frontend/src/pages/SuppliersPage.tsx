@@ -1,7 +1,8 @@
-import { useState } from 'react';
-import { Button, DataTable, ErrorBanner, PageHeader } from '../components';
+import { useCallback, useState } from 'react';
+import { Button, DataTable, ErrorBanner, PageHeader, Pagination, TableFilters } from '../components';
 import type { Column } from '../components';
-import { useSuppliers } from '../hooks/useSuppliers';
+import { listSuppliersPage } from '../api/supplierApi';
+import { useFetch } from '../hooks/useFetch';
 import type { SupplierOut } from '../types/models';
 import { formatDate } from '../types/models';
 import { SupplierFormModal } from './SupplierFormModal';
@@ -13,7 +14,17 @@ type ModalState =
   | { open: true; mode: 'edit'; supplier: SupplierOut };
 
 export function SuppliersPage() {
-  const { data, loading, error, reload } = useSuppliers();
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
+  const [search, setSearch] = useState('');
+  const [status, setStatus] = useState('');
+  const fetcher = useCallback(() => listSuppliersPage({
+    page,
+    page_size: pageSize,
+    search: search || undefined,
+    status: status === '' ? undefined : status === 'active',
+  }), [page, pageSize, search, status]);
+  const { data, loading, error, reload } = useFetch(fetcher, [page, pageSize, search, status]);
   const [modal, setModal] = useState<ModalState>({ open: false });
 
   const columns: Column<SupplierOut>[] = [
@@ -58,13 +69,26 @@ export function SuppliersPage() {
       />
       {error && <ErrorBanner message={error} onRetry={reload} />}
       <div className='mgmt-section'>
+        <TableFilters
+          search={search}
+          searchPlaceholder='Search suppliers'
+          selects={[{ key: 'status', label: 'Supplier status', value: status, options: [
+            { value: '', label: 'All statuses' },
+            { value: 'active', label: 'Active' },
+            { value: 'inactive', label: 'Inactive' },
+          ] }]}
+          onSearchChange={(value) => { setSearch(value); setPage(1); }}
+          onSelectChange={(_, value) => { setStatus(value); setPage(1); }}
+          onClear={() => { setSearch(''); setStatus(''); setPage(1); }}
+        />
         <DataTable
           columns={columns}
-          rows={data ?? []}
+          rows={data?.items ?? []}
           loading={loading}
           rowKey={(r) => r.id}
           emptyMessage='No suppliers yet.'
         />
+        {data && <Pagination page={data.page} pageSize={data.page_size} total={data.total} totalPages={data.total_pages} onPageChange={setPage} onPageSizeChange={(size) => { setPageSize(size); setPage(1); }} />}
       </div>
       {modal.open && (
         <SupplierFormModal
