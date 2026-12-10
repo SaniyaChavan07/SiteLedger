@@ -1,3 +1,4 @@
+# pyright: reportUnusedVariable=false
 """
 Tests for:
   GET /api/v1/sites/{site_id}/expenses
@@ -20,7 +21,6 @@ Coverage:
 from datetime import date, datetime, timezone
 from decimal import Decimal
 
-import pytest
 from sqlalchemy.orm import Session
 
 from app.core.security import create_access_token
@@ -161,7 +161,7 @@ def _get_activity(client, token, site_id, **params):
 
 class TestAdminExpenseVisibility:
     def test_admin_sees_all_expenses_on_site(
-        self, client, db, admin_user, admin_token,
+        self, client, db, admin_token,
         active_site, supplier, category,
     ):
         """Admin sees every expense for the site, regardless of which operator created it."""
@@ -202,7 +202,7 @@ class TestAdminExpenseVisibility:
         assert item["payment_status"] == "PARTIALLY_PAID"
 
     def test_admin_expenses_from_past_operators_visible(
-        self, client, db, admin_user, admin_token,
+        self, client, db, admin_token,
         active_site, supplier, category,
     ):
         """Expenses created by operators who are no longer assigned must still appear for admin."""
@@ -270,8 +270,7 @@ class TestOperatorExpenseVisibility:
         assert "payment_status" not in item
 
     def test_operator_cannot_see_unassigned_site_expenses(
-        self, client, db, admin_user, site_type,
-        supplier, category,
+        self, client, db, site_type,
     ):
         """Operator gets 403 for a site they are not assigned to."""
         other_site = Site(name="Other", site_code="OTH-HIST-01",
@@ -292,7 +291,7 @@ class TestOperatorExpenseVisibility:
 
 class TestExpenseFilters:
     def test_filter_by_date_from_and_date_to(
-        self, client, db, admin_user, admin_token,
+        self, client, db, admin_token,
         active_site, supplier, category,
     ):
         op = _make_operator(db, "Op Dates", "op_dates@test.example.com")
@@ -319,7 +318,7 @@ class TestExpenseFilters:
         assert new.id not in ids2
 
     def test_filter_by_supplier_id(
-        self, client, db, admin_user, admin_token,
+        self, client, db, admin_token,
         active_site, supplier, category,
     ):
         op = _make_operator(db, "Op Sup", "op_sup@test.example.com")
@@ -339,7 +338,7 @@ class TestExpenseFilters:
         assert exp_b.id not in ids
 
     def test_filter_by_category_id(
-        self, client, db, admin_user, admin_token,
+        self, client, db, admin_token,
         active_site, supplier, category,
     ):
         from app.models import ExpenseCategory
@@ -360,7 +359,7 @@ class TestExpenseFilters:
         assert exp_b.id not in ids
 
     def test_filter_by_approval_status(
-        self, client, db, admin_user, admin_token,
+        self, client, db, admin_token,
         active_site, supplier, category,
     ):
         op = _make_operator(db, "Op Status", "op_status@test.example.com")
@@ -420,7 +419,7 @@ class TestExpenseFilters:
 
 class TestExpensePagination:
     def test_pagination_shape(
-        self, client, db, admin_user, admin_token,
+        self, client, db, admin_token,
         active_site, supplier, category,
     ):
         op = _make_operator(db, "Op PagShape", "op_pag@test.example.com")
@@ -443,7 +442,7 @@ class TestExpensePagination:
         assert len(body["items"]) == 5
 
     def test_pagination_no_duplicates_across_pages(
-        self, client, db, admin_user, admin_token,
+        self, client, db, admin_token,
         active_site, supplier, category,
     ):
         op = _make_operator(db, "Op PagDups", "op_pag2@test.example.com")
@@ -464,7 +463,7 @@ class TestExpensePagination:
         assert len(set(collected)) == len(collected), "Duplicate IDs across pages"
 
     def test_page_past_end_is_empty(
-        self, client, db, admin_user, admin_token,
+        self, client, db, admin_token,
         active_site, supplier, category,
     ):
         op = _make_operator(db, "Op PagEnd", "op_pag3@test.example.com")
@@ -489,7 +488,7 @@ class TestExpensePagination:
 
 class TestExpenseSorting:
     def test_admin_can_sort_by_total_amount(
-        self, client, db, admin_user, admin_token,
+        self, client, db, admin_token,
         active_site, supplier, category,
     ):
         op = _make_operator(db, "Op SortAmt", "op_sort_amt@test.example.com")
@@ -528,7 +527,7 @@ class TestExpenseSorting:
         assert "not sortable" in r.json()["detail"]
 
     def test_sort_by_created_at_desc(
-        self, client, db, admin_user, admin_token,
+        self, client, db, admin_token,
         active_site, supplier, category,
     ):
         op = _make_operator(db, "Op SortDate", "op_sort_date@test.example.com")

@@ -25,18 +25,18 @@ const MOCK_USER = {
 
 describe('UsersPage', () => {
   it('shows user name and role label', async () => {
-    vi.spyOn(userApi, 'listUsers').mockResolvedValue([MOCK_USER]);
+    vi.spyOn(userApi, 'listUsersPage').mockResolvedValue({ items: [MOCK_USER], total: 1, page: 1, page_size: 10, total_pages: 1 });
     render(<UsersPage />, { wrapper });
     await waitFor(() => expect(screen.getByText('Jane Doe')).toBeInTheDocument());
     expect(screen.getByText('Site Operator')).toBeInTheDocument();
   });
 
-  it('deactivate button is disabled', async () => {
-    vi.spyOn(userApi, 'listUsers').mockResolvedValue([MOCK_USER]);
+  it('deactivate button is enabled', async () => {
+    vi.spyOn(userApi, 'listUsersPage').mockResolvedValue({ items: [MOCK_USER], total: 1, page: 1, page_size: 10, total_pages: 1 });
     render(<UsersPage />, { wrapper });
     await waitFor(() => screen.getByText('Jane Doe'));
     const btn = screen.getByRole('button', { name: /deactivate/i });
-    expect(btn).toBeDisabled();
+    expect(btn).toBeEnabled();
   });
 });
 

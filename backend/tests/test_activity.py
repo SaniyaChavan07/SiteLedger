@@ -1,3 +1,4 @@
+# pyright: reportUnusedVariable=false
 """
 Tests for GET /api/v1/activity (audit trail feed).
 
@@ -413,6 +414,7 @@ class TestOperatorScopeEndedAssignment:
     def test_operator_loses_site_entity_visibility_when_assignment_ends(
             self, client, db, admin_user, operator_user,
             site_type, active_site):
+        _ = site_type
         """
         Site-entity audit entries are only visible to an operator while their
         assignment to that site is active. After the assignment ends the entry
@@ -454,6 +456,7 @@ class TestOperatorScopeEndedAssignment:
     def test_operator_retains_own_expense_visibility_after_assignment_ends(
             self, client, db, admin_user, operator_user,
             site_type, active_site, supplier, category):
+        _ = site_type
         """
         Even after an assignment ends, expense-entity entries for expenses
         the operator created must remain visible (own expense ownership

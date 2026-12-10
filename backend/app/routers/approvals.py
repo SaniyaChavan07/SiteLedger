@@ -44,7 +44,7 @@ from app.schemas.expenses import (
 )
 from app.schemas.pagination import PaginatedResponse
 from app.services.financial import derive_payment_status, get_outstanding, get_total_paid
-from app.services import audit_service
+from app.services import audit_service, notification_service
 from app.services.pagination import (
     PageParams,
     SortSpec,
@@ -131,7 +131,8 @@ def submit_expense(
             raise HTTPException(status_code=403, detail="Not assigned to this site")
 
     # Only DRAFT or RETURNED can be submitted
-    if expense.approval_status not in (ApprovalStatus.DRAFT, ApprovalStatus.RETURNED):
+    previous_status = expense.approval_status
+    if previous_status not in (ApprovalStatus.DRAFT, ApprovalStatus.RETURNED):
         raise HTTPException(
             status_code=400,
             detail=f"Cannot submit an expense with status {expense.approval_status.value}",
@@ -151,6 +152,19 @@ def submit_expense(
         entity_id=expense.id,
         description=f"Expense {expense.expense_number} submitted",
         metadata={"expense_id": expense.id, "expense_number": expense.expense_number},
+    )
+    is_resubmission = previous_status == ApprovalStatus.RETURNED
+    notification_service.notify_admins(
+        db,
+        event_type=(
+            notification_service.EXPENSE_RESUBMITTED
+            if is_resubmission
+            else notification_service.EXPENSE_SUBMITTED
+        ),
+        title=f"Expense {expense.expense_number} {'resubmitted' if is_resubmission else 'submitted'}",
+        message=f"Expense {expense.expense_number} requires review.",
+        entity_type="expense",
+        entity_id=expense.id,
     )
     db.commit()
     db.refresh(expense)
@@ -296,6 +310,15 @@ def approve_expense(
         description=f"Expense {expense.expense_number} approved",
         metadata={"expense_id": expense.id, "expense_number": expense.expense_number},
     )
+    notification_service.notify(
+        db,
+        recipient_user_ids=[expense.created_by],
+        event_type=notification_service.EXPENSE_APPROVED,
+        title=f"Expense {expense.expense_number} approved",
+        message="Your expense was approved.",
+        entity_type="expense",
+        entity_id=expense.id,
+    )
     db.commit()
     db.refresh(expense)
     return _serialize_for_admin(expense, db)
@@ -333,6 +356,15 @@ def return_expense(
         description=f"Expense {expense.expense_number} returned for correction",
         metadata={"expense_id": expense.id, "expense_number": expense.expense_number},
     )
+    notification_service.notify(
+        db,
+        recipient_user_ids=[expense.created_by],
+        event_type=notification_service.EXPENSE_RETURNED,
+        title=f"Expense {expense.expense_number} returned",
+        message="Your expense was returned for correction.",
+        entity_type="expense",
+        entity_id=expense.id,
+    )
     db.commit()
     db.refresh(expense)
     return _serialize_for_admin(expense, db)
@@ -369,6 +401,15 @@ def reject_expense(
         entity_id=expense.id,
         description=f"Expense {expense.expense_number} rejected",
         metadata={"expense_id": expense.id, "expense_number": expense.expense_number},
+    )
+    notification_service.notify(
+        db,
+        recipient_user_ids=[expense.created_by],
+        event_type=notification_service.EXPENSE_REJECTED,
+        title=f"Expense {expense.expense_number} rejected",
+        message="Your expense was rejected.",
+        entity_type="expense",
+        entity_id=expense.id,
     )
     db.commit()
     db.refresh(expense)

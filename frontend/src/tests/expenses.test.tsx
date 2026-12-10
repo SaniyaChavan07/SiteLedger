@@ -553,7 +553,7 @@ describe('ExpenseDetailPage - access control', () => {
 
 describe('AdminPendingPage', () => {
   it('shows pending expenses in table', async () => {
-    vi.spyOn(expenseApi, 'listPendingExpenses').mockResolvedValue([MOCK_ADMIN_EXPENSE]);
+    vi.spyOn(expenseApi, 'listPendingExpensesPage').mockResolvedValue({ items: [MOCK_ADMIN_EXPENSE], total: 1, page: 1, page_size: 10, total_pages: 1 });
     renderWithAdmin(<AdminPendingPage />);
     await waitFor(() =>
       expect(screen.getByText('EXP-SUB0001')).toBeInTheDocument()
@@ -561,7 +561,7 @@ describe('AdminPendingPage', () => {
   });
 
   it('shows empty state when no pending expenses', async () => {
-    vi.spyOn(expenseApi, 'listPendingExpenses').mockResolvedValue([]);
+    vi.spyOn(expenseApi, 'listPendingExpensesPage').mockResolvedValue({ items: [], total: 0, page: 1, page_size: 10, total_pages: 0 });
     renderWithAdmin(<AdminPendingPage />);
     await waitFor(() =>
       expect(screen.getByText(/No expenses pending approval/i)).toBeInTheDocument()
@@ -569,7 +569,7 @@ describe('AdminPendingPage', () => {
   });
 
   it('shows error on failure', async () => {
-    vi.spyOn(expenseApi, 'listPendingExpenses').mockRejectedValue(new Error('Network error'));
+    vi.spyOn(expenseApi, 'listPendingExpensesPage').mockRejectedValue(new Error('Network error'));
     renderWithAdmin(<AdminPendingPage />);
     await waitFor(() =>
       expect(screen.getByText('Network error')).toBeInTheDocument()
@@ -820,7 +820,7 @@ describe('OperatorExpenseOut - no payment fields', () => {
   });
 
   it('MyExpensesPage does not render payment columns', async () => {
-    vi.spyOn(expenseApi, 'listExpenses').mockResolvedValue([MOCK_DRAFT]);
+    vi.spyOn(expenseApi, 'listExpensesPage').mockResolvedValue({ items: [MOCK_DRAFT], total: 1, page: 1, page_size: 10, total_pages: 1 });
     vi.spyOn(authApi, 'fetchCurrentUser').mockResolvedValue(MOCK_OPERATOR_USER);
     setMockToken();
     render(

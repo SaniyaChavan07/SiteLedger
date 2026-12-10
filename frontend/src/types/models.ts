@@ -2,23 +2,7 @@
  *  Decimal fields are typed as string because JSON.parse converts them
  *  to strings when FastAPI serialises Decimal. Use formatINR() to display. */
 
-export interface AdminDashboardData {
-  total_sites: number;
-  active_sites: number;
-  total_expenses: number;
-  pending_approval: number;
-  approved_total: string;
-  total_paid: string;
-  total_outstanding: string;
-}
-
-export interface OperatorDashboardData {
-  assigned_sites: number;
-  draft_expenses: number;
-  submitted_expenses: number;
-  returned_expenses: number;
-  approved_expenses: number;
-}
+export type { AdminDashboardData, OperatorDashboardData } from './dashboard';
 
 export interface SiteOut {
   id: number;
@@ -53,6 +37,11 @@ export interface UserOut {
   created_at: string;
 }
 
+export interface UserDetailOut extends UserOut {
+  current_assignments: AssignmentOut[];
+  assignment_history: AssignmentOut[];
+}
+
 export interface UserCreate {
   full_name: string;
   email: string;
@@ -68,6 +57,51 @@ export interface AssignmentOut {
   assigned_at: string;
   ended_at: string | null;
   is_active: boolean;
+  site_name?: string | null;
+  operator_name?: string | null;
+}
+
+export interface SupplierSummaryItem {
+  supplier_id: number;
+  supplier_name: string;
+  expense_count: number;
+  total_amount: string;
+  paid_total: string;
+  outstanding_total: string;
+}
+
+export interface SiteSummaryOut {
+  site_id: number;
+  site_name: string;
+  site_code: string;
+  total_expense_count: number;
+  total_expense_amount: string;
+  approved_count: number;
+  approved_total: string;
+  pending_count: number;
+  rejected_count: number;
+  returned_count: number;
+  draft_count: number;
+  supplier_summary: SupplierSummaryItem[];
+  approval_history_counts: {
+    total_expense_count: number;
+    approved_count: number;
+    approved_total: string;
+    pending_count: number;
+    rejected_count: number;
+    returned_count: number;
+    draft_count: number;
+  };
+}
+
+export interface TimelineEventOut {
+  event_time: string;
+  event_type: string;
+  actor_description: string;
+  entity_type: string;
+  entity_id: number;
+  description: string;
+  source: string;
 }
 
 export interface AssignmentCreate {

@@ -1,0 +1,22 @@
+.notification-bell { position: relative; }
+.notification-bell__button {
+  position: relative; display: grid; place-items: center; width: 36px; height: 36px;
+  border: 1px solid var(--color-border); border-radius: var(--radius-full);
+  background: var(--color-surface); color: var(--color-text-secondary); cursor: pointer;
+}
+.notification-bell__badge {
+  position: absolute; right: -4px; top: -5px; min-width: 18px; height: 18px;
+  padding: 0 4px; display: grid; place-items: center; border-radius: 9px;
+  background: var(--color-rejected); color: #fff; font-size: 10px; font-weight: 700;
+}
+.notification-bell__menu {
+  position: absolute; right: 0; top: calc(100% + 8px); width: min(360px, 90vw);
+  background: var(--color-surface); border: 1px solid var(--color-border);
+  border-radius: var(--radius-lg); box-shadow: var(--shadow-lg); z-index: 300; overflow: hidden;
+}
+.notification-bell__header { display:flex; justify-content:space-between; padding: var(--space-3) var(--space-4); border-bottom:1px solid var(--color-border); }
+.notification-bell__header button { border:0; background:none; color:var(--color-primary); cursor:pointer; }
+.notification-bell__menu > p { padding: var(--space-4); color: var(--color-text-muted); }
+.notification-bell__item { display:grid; gap:4px; width:100%; text-align:left; border:0; border-bottom:1px solid var(--color-border); background:none; padding:var(--space-3) var(--space-4); cursor:pointer; }
+.notification-bell__item:hover { background:var(--color-surface-hover); }
+.notification-bell__item span { color:var(--color-text-secondary); font-size:var(--text-xs); }

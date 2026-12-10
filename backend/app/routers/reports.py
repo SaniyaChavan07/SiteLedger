@@ -30,16 +30,19 @@ HTTP status codes:
 
 from __future__ import annotations
 
+import io
+import re
 from datetime import date, datetime, timezone
 from typing import Annotated, Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi.responses import StreamingResponse
 from sqlalchemy.orm import Session
 
 from app.db.session import get_db
 from app.dependencies import CurrentUser
 from app.models import UserRole
-from app.services import report_service
+from app.services import export_service, report_service
 
 router = APIRouter(prefix="/api/v1/reports", tags=["Reports"])
 
@@ -98,6 +101,67 @@ def _build_filters_applied(
     return filters
 
 
+def _report_data(
+    *,
+    report_type: str,
+    current_user: Any,
+    db: Session,
+    start_date: date | None,
+    end_date: date | None,
+    site_id: int | None,
+    supplier_id: int | None,
+    category_id: int | None,
+    approval_status: str | None,
+    payment_status: str | None,
+    payment_date_from: date | None,
+    payment_date_to: date | None,
+) -> tuple[list[dict], bool]:
+    if report_type not in _VALID_REPORT_TYPES:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Unknown report type '{report_type}'. Valid types: {sorted(_VALID_REPORT_TYPES)}",
+        )
+
+    is_admin = current_user.role == UserRole.ADMIN
+    if report_type in _ADMIN_ONLY_TYPES and not is_admin:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail=f"Report type '{report_type}' is restricted to administrators.",
+        )
+
+    common_kwargs: dict[str, Any] = {
+        "start_date": start_date,
+        "end_date": end_date,
+        "site_id": site_id,
+        "supplier_id": supplier_id,
+        "category_id": category_id,
+        "approval_status": approval_status,
+        "payment_status": payment_status if is_admin else None,
+        "payment_date_from": payment_date_from if is_admin else None,
+        "payment_date_to": payment_date_to if is_admin else None,
+    }
+    scoped_reports = {
+        "site_expenses": report_service.site_expenses_report,
+        "supplier_expenses": report_service.supplier_expenses_report,
+        "category_expenses": report_service.category_expenses_report,
+        "monthly_expenses": report_service.monthly_expenses_report,
+        "approval_status": report_service.approval_status_report,
+        "site_operator_activity": report_service.site_operator_activity_report,
+    }
+    if report_type in scoped_reports:
+        data = scoped_reports[report_type](
+            db,
+            is_admin=is_admin,
+            current_user_id=current_user.id,
+            **common_kwargs,
+        )
+    elif report_type == "payment_history":
+        data = report_service.payment_history_report(db, **common_kwargs)
+    else:
+        data = report_service.outstanding_payments_report(db, **common_kwargs)
+    return data, is_admin
+
+
 @router.get("/{report_type}")
 def get_report(
     report_type: str,
@@ -127,93 +191,20 @@ def get_report(
         Query(description="Admin only. Filter payments on or before this date"),
     ] = None,
 ) -> dict:
-    # ── Validate report_type ──────────────────────────────────────────────────
-    if report_type not in _VALID_REPORT_TYPES:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=(
-                f"Unknown report type '{report_type}'. "
-                f"Valid types: {sorted(_VALID_REPORT_TYPES)}"
-            ),
-        )
-
-    is_admin = current_user.role == UserRole.ADMIN
-
-    # ── Enforce admin-only access ─────────────────────────────────────────────
-    if report_type in _ADMIN_ONLY_TYPES and not is_admin:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail=f"Report type '{report_type}' is restricted to administrators.",
-        )
-
-    # Shared kwargs for all report functions
-    common_kwargs: dict[str, Any] = dict(
+    data, is_admin = _report_data(
+        report_type=report_type,
+        current_user=current_user,
+        db=db,
         start_date=start_date,
         end_date=end_date,
         site_id=site_id,
         supplier_id=supplier_id,
         category_id=category_id,
         approval_status=approval_status,
-        payment_status=payment_status if is_admin else None,
-        payment_date_from=payment_date_from if is_admin else None,
-        payment_date_to=payment_date_to if is_admin else None,
+        payment_status=payment_status,
+        payment_date_from=payment_date_from,
+        payment_date_to=payment_date_to,
     )
-
-    # ── Dispatch ──────────────────────────────────────────────────────────────
-    if report_type == "site_expenses":
-        data = report_service.site_expenses_report(
-            db,
-            is_admin=is_admin,
-            current_user_id=current_user.id,
-            **common_kwargs,
-        )
-
-    elif report_type == "supplier_expenses":
-        data = report_service.supplier_expenses_report(
-            db,
-            is_admin=is_admin,
-            current_user_id=current_user.id,
-            **common_kwargs,
-        )
-
-    elif report_type == "category_expenses":
-        data = report_service.category_expenses_report(
-            db,
-            is_admin=is_admin,
-            current_user_id=current_user.id,
-            **common_kwargs,
-        )
-
-    elif report_type == "monthly_expenses":
-        data = report_service.monthly_expenses_report(
-            db,
-            is_admin=is_admin,
-            current_user_id=current_user.id,
-            **common_kwargs,
-        )
-
-    elif report_type == "approval_status":
-        data = report_service.approval_status_report(
-            db,
-            is_admin=is_admin,
-            current_user_id=current_user.id,
-            **common_kwargs,
-        )
-
-    elif report_type == "site_operator_activity":
-        data = report_service.site_operator_activity_report(
-            db,
-            is_admin=is_admin,
-            current_user_id=current_user.id,
-            **common_kwargs,
-        )
-
-    elif report_type == "payment_history":
-        # Admin only — already enforced above
-        data = report_service.payment_history_report(db, **common_kwargs)
-
-    else:  # outstanding_payments — admin only, already enforced above
-        data = report_service.outstanding_payments_report(db, **common_kwargs)
 
     # ── Build response envelope ────────────────────────────────────────────────
     filters_applied = _build_filters_applied(
@@ -236,3 +227,61 @@ def get_report(
         "row_count": len(data),
         "data": data,
     }
+
+
+@router.get("/{report_type}/export")
+def export_report(
+    report_type: str,
+    current_user: CurrentUser,
+    db: Annotated[Session, Depends(get_db)],
+    format: Annotated[str, Query(pattern="^(csv|xlsx|pdf)$")] = "csv",
+    start_date: date | None = None,
+    end_date: date | None = None,
+    site_id: int | None = None,
+    supplier_id: int | None = None,
+    category_id: int | None = None,
+    approval_status: str | None = None,
+    payment_status: str | None = None,
+    payment_date_from: date | None = None,
+    payment_date_to: date | None = None,
+) -> StreamingResponse:
+    data, is_admin = _report_data(
+        report_type=report_type,
+        current_user=current_user,
+        db=db,
+        start_date=start_date,
+        end_date=end_date,
+        site_id=site_id,
+        supplier_id=supplier_id,
+        category_id=category_id,
+        approval_status=approval_status,
+        payment_status=payment_status,
+        payment_date_from=payment_date_from,
+        payment_date_to=payment_date_to,
+    )
+    filters = _build_filters_applied(
+        start_date=start_date,
+        end_date=end_date,
+        site_id=site_id,
+        supplier_id=supplier_id,
+        category_id=category_id,
+        approval_status=approval_status,
+        payment_status=payment_status,
+        payment_date_from=payment_date_from,
+        payment_date_to=payment_date_to,
+        is_admin=is_admin,
+    )
+    title = report_type.replace("_", " ").title()
+    content = export_service.render_export(format, data, title, filters)
+    safe_name = re.sub(r"[^a-z0-9-]+", "-", report_type.lower()).strip("-")
+    timestamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+    media_types = {
+        "csv": "text/csv; charset=utf-8",
+        "xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        "pdf": "application/pdf",
+    }
+    return StreamingResponse(
+        io.BytesIO(content),
+        media_type=media_types[format],
+        headers={"Content-Disposition": f'attachment; filename="{safe_name}-{timestamp}.{format}"'},
+    )

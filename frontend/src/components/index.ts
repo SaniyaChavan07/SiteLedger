@@ -14,3 +14,6 @@ export { Modal } from './Modal';
 export { ConfirmDialog } from './ConfirmDialog';
 export { DataTable } from './DataTable';
 export type { Column } from './DataTable';
+export { Pagination } from './Pagination';
+export { TableFilters } from './TableFilters';
+export { ChartCard } from './ChartCard';

@@ -1,3 +1,4 @@
+# pyright: reportUnusedVariable=false
 """
 Task 2.4 — security coverage sweep for deactivation rules.
 
@@ -42,6 +43,7 @@ def _expense_payload(site, supplier, category):
 
 
 def _draft_on_site(db, site, supplier, category, operator, admin, number):
+    _ = admin
     exp = Expense(
         site_id=site.id,
         supplier_id=supplier.id,
@@ -85,6 +87,7 @@ def test_expense_create_rejected_after_site_deactivation(
     client, admin_token, operator_token, active_site, supplier, category,
     active_assignment,
 ):
+    _ = active_assignment
     resp = client.patch(
         f"/api/v1/sites/{active_site.id}/deactivate",
         headers=_auth(admin_token),
@@ -146,6 +149,7 @@ def test_deactivated_operator_cannot_create_expense_on_active_site(
     client, admin_token, operator_token, operator_user,
     active_site, supplier, category, active_assignment,
 ):
+    _ = active_assignment
     resp = client.patch(
         f"/api/v1/users/{operator_user.id}/deactivate",
         headers=_auth(admin_token),

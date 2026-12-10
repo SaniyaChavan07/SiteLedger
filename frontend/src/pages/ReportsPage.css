@@ -1,0 +1,4 @@
+.reports-toolbar { display: flex; gap: var(--space-4); align-items: end; padding: var(--space-5); flex-wrap: wrap; }
+.reports-toolbar label { display: grid; gap: 4px; font-size: var(--text-xs); color: var(--color-text-secondary); }
+.reports-toolbar select, .reports-toolbar input { border: 1px solid var(--color-border); border-radius: var(--radius-sm); padding: 8px 10px; background: var(--color-surface); color: var(--color-text-primary); }
+.reports-toolbar__exports { display: flex; gap: var(--space-2); margin-left: auto; }
