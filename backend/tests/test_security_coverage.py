@@ -103,11 +103,11 @@ def test_expense_create_rejected_after_site_deactivation(
 # ── (c) Expense update rejected for inactive sites ───────────────────────────
 
 def test_operator_cannot_update_expense_on_inactive_site(
-    client, db, operator_token, operator_user, admin_user,
+    client, db, operator_token, operator_user,
     inactive_site, supplier, category,
 ):
     exp = _draft_on_site(
-        db, inactive_site, supplier, category, operator_user, admin_user,
+        db, inactive_site, supplier, category, operator_user, None,
         "EXP-SEC-01",
     )
 

@@ -13,11 +13,12 @@ same transaction.
 """
 
 import uuid
-from datetime import date, datetime, timezone
+from datetime import date, datetime, time, timezone
 from pathlib import Path
 from typing import Annotated
 
-from fastapi import APIRouter, Depends, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile
+from sqlalchemy import and_, select
 from sqlalchemy.orm import Session
 
 from app.db.session import get_db
@@ -41,8 +42,15 @@ from app.schemas.expenses import (
     RejectRequest,
     ReturnRequest,
 )
+from app.schemas.pagination import PaginatedResponse
 from app.services.financial import derive_payment_status, get_outstanding, get_total_paid
 from app.services import audit_service
+from app.services.pagination import (
+    PageParams,
+    SortSpec,
+    get_page_params,
+    paginate,
+)
 
 router = APIRouter(prefix="/api/v1/expenses", tags=["Approvals"])
 
@@ -56,6 +64,18 @@ MIME_BY_EXT = {
     ".png": "image/png",
 }
 ALLOWED_EXT = set(MIME_BY_EXT)
+
+_PENDING_SORT_ALLOWLIST: dict = {
+    "submitted_at": Expense.submitted_at,
+    "id": Expense.id,
+}
+
+
+def _get_sort_spec(
+    sort: str | None = Query(None, description="Sort field alias"),
+    order: str = Query("asc", pattern="^(asc|desc)$", description="Sort direction"),
+) -> SortSpec:
+    return SortSpec(sort=sort, order=order)
 
 
 def _get_expense_or_404(db: Session, expense_id: int) -> Expense:
@@ -139,24 +159,76 @@ def submit_expense(
 
 # ── B. Admin pending approval queue ──────────────────────────────────────────
 
-@router.get("/pending", response_model=list[AdminExpenseOut])
+@router.get("/pending", response_model=PaginatedResponse[AdminExpenseOut])
 def list_pending_expenses(
     _admin: AdminUser,
     db: Annotated[Session, Depends(get_db)],
-    skip: int = 0,
-    limit: int = 50,
+    page_params: Annotated[PageParams, Depends(get_page_params)],
+    sort: Annotated[SortSpec, Depends(_get_sort_spec)],
+    site_id: int | None = Query(None, description="Filter by site_id"),
+    supplier_id: int | None = Query(None, description="Filter by supplier_id"),
+    submitted_at_from: date | None = Query(None, description="submitted_at >= date (UTC)"),
+    submitted_at_to: date | None = Query(None, description="submitted_at <= date (UTC)"),
+    approval_status: str | None = Query(
+        None, description="Filter by approval_status (defaults to SUBMITTED if omitted)"
+    ),
 ):
-    """Return all SUBMITTED expenses for admin review."""
+    """
+    Admin-only paginated approval queue.
+    By default shows SUBMITTED expenses; use approval_status to view other statuses.
+    Filters: site_id, supplier_id, submitted_at date range, approval_status.
+    Sort allowlist: submitted_at, id.
+    """
     _ = _admin
-    expenses = (
-        db.query(Expense)
-        .filter(Expense.approval_status == ApprovalStatus.SUBMITTED)
-        .order_by(Expense.submitted_at)
-        .offset(skip)
-        .limit(limit)
-        .all()
+
+    # Default to SUBMITTED; allow override for other statuses
+    if approval_status is not None:
+        try:
+            status_filter = ApprovalStatus(approval_status.upper())
+        except ValueError:
+            raise HTTPException(
+                status_code=400,
+                detail=f"Invalid approval_status '{approval_status}'",
+            )
+    else:
+        status_filter = ApprovalStatus.SUBMITTED
+
+    stmt = select(Expense).where(Expense.approval_status == status_filter)
+
+    conditions = []
+    if site_id is not None:
+        conditions.append(Expense.site_id == site_id)
+    if supplier_id is not None:
+        conditions.append(Expense.supplier_id == supplier_id)
+    if submitted_at_from is not None:
+        conditions.append(
+            Expense.submitted_at
+            >= datetime.combine(submitted_at_from, time.min, tzinfo=timezone.utc)
+        )
+    if submitted_at_to is not None:
+        conditions.append(
+            Expense.submitted_at
+            <= datetime.combine(submitted_at_to, time.max, tzinfo=timezone.utc)
+        )
+    if conditions:
+        stmt = stmt.where(and_(*conditions))
+
+    result = paginate(
+        stmt,
+        page=page_params.page,
+        page_size=page_params.page_size,
+        sort=sort,
+        allowlist=_PENDING_SORT_ALLOWLIST,
+        session=db,
     )
-    return [_serialize_for_admin(e, db) for e in expenses]
+    items = [_serialize_for_admin(e, db) for e in result["items"]]
+    return PaginatedResponse[AdminExpenseOut](
+        items=items,
+        total=result["total"],
+        page=result["page"],
+        page_size=result["page_size"],
+        total_pages=result["total_pages"],
+    )
 
 
 # ── C. Approval decisions ─────────────────────────────────────────────────────

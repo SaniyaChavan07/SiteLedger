@@ -2,7 +2,7 @@ from datetime import date, datetime, time, timezone
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import and_, select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -27,6 +27,13 @@ from app.services.pagination import (
 )
 
 router = APIRouter(prefix="/api/v1", tags=["Users"])
+
+USER_SORT_ALLOWLIST: dict = {
+    "full_name": User.full_name,
+    "email": User.email,
+    "created_at": User.created_at,
+    "id": User.id,
+}
 
 ASSIGNMENT_SORT_ALLOWLIST: dict = {
     "assigned_at": SiteAssignment.assigned_at,
@@ -99,13 +106,51 @@ def create_user(
     return user
 
 
-@router.get("/users", response_model=list[UserOut])
+@router.get("/users", response_model=PaginatedResponse[UserOut])
 def list_users(
     _admin: AdminUser,
     db: Annotated[Session, Depends(get_db)],
+    page_params: Annotated[PageParams, Depends(get_page_params)],
+    sort: Annotated[SortSpec, Depends(_get_sort_spec)],
+    search: str | None = Query(None, description="Filter by full_name or email (case-insensitive substring)"),
+    is_active: bool | None = Query(None, description="Filter by is_active"),
+    role: str | None = Query(None, description="Filter by role (ADMIN / SITE_OPERATOR)"),
 ):
+    """Admin-only paginated user list with optional filters and sorting."""
     _ = _admin
-    return db.query(User).order_by(User.id).all()
+    stmt = select(User)
+
+    conditions = []
+    if search is not None:
+        conditions.append(
+            or_(
+                User.full_name.ilike(f"%{search}%"),
+                User.email.ilike(f"%{search}%"),
+            )
+        )
+    if is_active is not None:
+        conditions.append(User.is_active.is_(is_active))
+    if role is not None:
+        from app.models.user import UserRole as _UserRole
+        try:
+            role_enum = _UserRole(role.upper())
+        except ValueError:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Invalid role '{role}'. Must be ADMIN or SITE_OPERATOR",
+            )
+        conditions.append(User.role == role_enum)
+    if conditions:
+        stmt = stmt.where(and_(*conditions))
+
+    return paginate(
+        stmt,
+        page=page_params.page,
+        page_size=page_params.page_size,
+        sort=sort,
+        allowlist=USER_SORT_ALLOWLIST,
+        session=db,
+    )
 
 
 @router.post(

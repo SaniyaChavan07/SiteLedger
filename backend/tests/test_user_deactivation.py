@@ -355,3 +355,77 @@ def test_reactivate_already_active_user_400(
 def test_reactivate_unknown_user_404(client, admin_token):
     resp = _reactivate(client, admin_token, 999999)
     assert resp.status_code == 404
+
+
+# ── Multi-assignment deactivation ─────────────────────────────────────────────
+
+def test_deactivate_operator_with_multiple_assignments_ends_all(
+    client, admin_token, admin_user, operator_user, active_site, db
+):
+    """
+    An operator active on more than one site must have ALL active assignments
+    ended in the same deactivation transaction; none must be missed.
+    """
+    from app.models import SiteType, Site
+
+    site_type = SiteType(name="Multi-Assignment Type")
+    db.add(site_type)
+    db.flush()
+
+    site_b = Site(name="Site B", site_code="MULTI-002",
+                  site_type_id=site_type.id, is_active=True)
+    site_c = Site(name="Site C", site_code="MULTI-003",
+                  site_type_id=site_type.id, is_active=True)
+    db.add(site_b)
+    db.add(site_c)
+    db.flush()
+
+    # Three active assignments: active_site (created by fixture is not in this
+    # test's db — we build a fresh one on active_site explicitly)
+    assign_a = SiteAssignment(
+        site_id=active_site.id,
+        operator_id=operator_user.id,
+        assigned_by=admin_user.id,
+        is_active=True,
+    )
+    assign_b = SiteAssignment(
+        site_id=site_b.id,
+        operator_id=operator_user.id,
+        assigned_by=admin_user.id,
+        is_active=True,
+    )
+    assign_c = SiteAssignment(
+        site_id=site_c.id,
+        operator_id=operator_user.id,
+        assigned_by=admin_user.id,
+        is_active=True,
+    )
+    db.add(assign_a)
+    db.add(assign_b)
+    db.add(assign_c)
+    db.flush()
+
+    resp = client.patch(
+        f"/api/v1/users/{operator_user.id}/deactivate",
+        headers={"Authorization": f"Bearer {admin_token}"},
+    )
+    assert resp.status_code == 200
+
+    for assign in (assign_a, assign_b, assign_c):
+        db.refresh(assign)
+        assert assign.is_active is False, f"Assignment {assign.id} still active"
+        assert assign.ended_at is not None, f"Assignment {assign.id} has no ended_at"
+
+    # All three ids appear in the audit metadata
+    entry = (
+        db.query(AuditLog)
+        .filter(
+            AuditLog.action == "USER_DEACTIVATED",
+            AuditLog.entity_id == operator_user.id,
+        )
+        .one()
+    )
+    ended_ids = set((entry.metadata_json or {}).get("ended_assignment_ids", []))
+    assert assign_a.id in ended_ids
+    assert assign_b.id in ended_ids
+    assert assign_c.id in ended_ids

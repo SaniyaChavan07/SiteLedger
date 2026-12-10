@@ -332,3 +332,172 @@ def _token_for(user):
     from app.core.security import create_access_token
     token, _ = create_access_token(user.id)
     return token
+
+
+# ── Append-only: no mutation endpoints ───────────────────────────────────────
+
+class TestAppendOnly:
+    """
+    The audit trail is append-only by design: the activity router exposes
+    only GET.  Any attempt to mutate an entry (DELETE, PUT, PATCH on a
+    specific audit log id) must return 405 Method Not Allowed (or 404 if
+    routing doesn't even match) — never silently succeed.
+    """
+
+    def test_delete_specific_entry_not_allowed(self, client, admin_token, db, admin_user):
+        entry = _log(db, actor_id=admin_user.id, action="SITE_CREATED",
+                     entity_type="site", entity_id=1)
+        r = client.delete(f"/api/v1/activity/{entry.id}",
+                          headers=_auth(admin_token))
+        # The router has no DELETE route, so the response MUST NOT be 2xx.
+        assert r.status_code not in range(200, 300), (
+            f"DELETE /api/v1/activity/{{id}} must not succeed (got {r.status_code})"
+        )
+
+    def test_patch_specific_entry_not_allowed(self, client, admin_token, db, admin_user):
+        entry = _log(db, actor_id=admin_user.id, action="SITE_UPDATED",
+                     entity_type="site", entity_id=2)
+        r = client.patch(f"/api/v1/activity/{entry.id}",
+                         json={"action": "TAMPERED"},
+                         headers=_auth(admin_token))
+        assert r.status_code not in range(200, 300), (
+            f"PATCH /api/v1/activity/{{id}} must not succeed (got {r.status_code})"
+        )
+
+    def test_put_specific_entry_not_allowed(self, client, admin_token, db, admin_user):
+        entry = _log(db, actor_id=admin_user.id, action="EXPENSE_APPROVED",
+                     entity_type="expense", entity_id=3)
+        r = client.put(f"/api/v1/activity/{entry.id}",
+                       json={"action": "OVERWRITTEN"},
+                       headers=_auth(admin_token))
+        assert r.status_code not in range(200, 300), (
+            f"PUT /api/v1/activity/{{id}} must not succeed (got {r.status_code})"
+        )
+
+    def test_delete_collection_not_allowed(self, client, admin_token):
+        """No bulk-delete route exists either."""
+        r = client.delete("/api/v1/activity", headers=_auth(admin_token))
+        assert r.status_code not in range(200, 300), (
+            f"DELETE /api/v1/activity must not succeed (got {r.status_code})"
+        )
+
+    def test_existing_entries_unmodified_across_requests(
+            self, client, admin_token, db, admin_user):
+        """
+        Making multiple GET requests to the same entry must return consistent
+        data — the entry is immutable after creation.
+        """
+        entry = _log(db, actor_id=admin_user.id, action="BUDGET_CREATED",
+                     entity_type="budget", entity_id=99,
+                     description="Budget created",
+                     metadata={"amount": 50000})
+
+        body1 = _get_all(client, admin_token)
+        item1 = next(i for i in body1["items"] if i["id"] == entry.id)
+
+        body2 = _get_all(client, admin_token)
+        item2 = next(i for i in body2["items"] if i["id"] == entry.id)
+
+        assert item1 == item2, "Audit entry must be identical across reads (immutable)"
+
+
+# ── Operator scope: expired assignments ───────────────────────────────────────
+
+class TestOperatorScopeEndedAssignment:
+    """
+    Operators lose site-entity visibility once their assignment ends, because
+    _active_site_ids() joins on is_active=True. However, they keep visibility
+    of expense entities they own (created_by), regardless of assignment state.
+    """
+
+    def test_operator_loses_site_entity_visibility_when_assignment_ends(
+            self, client, db, admin_user, operator_user,
+            site_type, active_site):
+        """
+        Site-entity audit entries are only visible to an operator while their
+        assignment to that site is active. After the assignment ends the entry
+        should no longer appear in the operator's feed.
+        """
+        from app.models import SiteAssignment
+        from datetime import datetime, timezone
+
+        # Create an assignment and log a site-entity entry while it is active.
+        assignment = SiteAssignment(
+            site_id=active_site.id,
+            operator_id=operator_user.id,
+            assigned_by=admin_user.id,
+            is_active=True,
+        )
+        db.add(assignment)
+        db.flush()
+
+        site_entry = _log(db, actor_id=admin_user.id, action="SITE_UPDATED",
+                          entity_type="site", entity_id=active_site.id)
+
+        # Operator can see it while assigned.
+        body = _get_all(client, _token_for(operator_user))
+        assert site_entry.id in {i["id"] for i in body["items"]}, (
+            "Operator must see site entry while actively assigned"
+        )
+
+        # End the assignment.
+        assignment.is_active = False
+        assignment.ended_at = datetime.now(timezone.utc)
+        db.flush()
+
+        # Operator no longer sees the site-entity entry.
+        body_after = _get_all(client, _token_for(operator_user))
+        assert site_entry.id not in {i["id"] for i in body_after["items"]}, (
+            "Operator must NOT see site entry after assignment ends"
+        )
+
+    def test_operator_retains_own_expense_visibility_after_assignment_ends(
+            self, client, db, admin_user, operator_user,
+            site_type, active_site, supplier, category):
+        """
+        Even after an assignment ends, expense-entity entries for expenses
+        the operator created must remain visible (own expense ownership
+        does not depend on active assignment).
+        """
+        from app.models import SiteAssignment
+        from datetime import datetime, timezone
+
+        assignment = SiteAssignment(
+            site_id=active_site.id,
+            operator_id=operator_user.id,
+            assigned_by=admin_user.id,
+            is_active=True,
+        )
+        db.add(assignment)
+        db.flush()
+
+        own_exp = _make_expense(db, active_site, supplier, category,
+                                operator_user.id, "EXP-SCOPE-01")
+        exp_entry = _log(db, actor_id=admin_user.id, action="EXPENSE_APPROVED",
+                         entity_type="expense", entity_id=own_exp.id)
+
+        # End the assignment.
+        assignment.is_active = False
+        assignment.ended_at = datetime.now(timezone.utc)
+        db.flush()
+
+        body = _get_all(client, _token_for(operator_user))
+        assert exp_entry.id in {i["id"] for i in body["items"]}, (
+            "Operator must still see own expense entries after assignment ends"
+        )
+
+
+# ── Sort ascending ────────────────────────────────────────────────────────────
+
+class TestSortAscending:
+    def test_sort_by_created_at_asc(self, client, admin_token, db, admin_user):
+        from datetime import datetime, timezone
+        older = _log(db, actor_id=admin_user.id, action="A_ASC_1", entity_type="site",
+                     entity_id=1, created_at=datetime(2024, 1, 1, tzinfo=timezone.utc))
+        newer = _log(db, actor_id=admin_user.id, action="A_ASC_2", entity_type="site",
+                     entity_id=1, created_at=datetime(2024, 2, 1, tzinfo=timezone.utc))
+        body = _get_all(client, admin_token, sort="created_at", order="asc")
+        ids = [i["id"] for i in body["items"]]
+        assert ids.index(older.id) < ids.index(newer.id), (
+            "Ascending sort must put the older entry before the newer one"
+        )

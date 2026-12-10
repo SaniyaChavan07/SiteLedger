@@ -62,16 +62,6 @@ class ApprovalHistoryCounts(BaseModel):
     draft_count: int
 
 
-class TimelineEventOut(BaseModel):
-    """A single event in a site's activity timeline (task 3.1 contract)."""
-    event_type: str
-    description: str
-    actor_name: str | None = None
-    entity_type: str | None = None
-    entity_id: int | None = None
-    occurred_at: datetime
-
-
 class SiteSummaryOut(BaseModel):
     site_id: int
     site_name: str

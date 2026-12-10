@@ -265,16 +265,24 @@ class PaymentOut(BaseModel):
 class AdminDashboardOut(BaseModel):
     total_sites: int
     active_sites: int
+    inactive_sites: int
+    total_operators: int
+    active_operators: int
     total_expenses: int
     pending_approval: int
     approved_total: Decimal
+    rejected_count: int
     total_paid: Decimal
     total_outstanding: Decimal
 
 
 class OperatorDashboardOut(BaseModel):
-    assigned_sites: int
+    # Site counts — always global for this operator (unfiltered).
+    assigned_sites: int          # currently-active assignments
+    # Expense counts — respect optional date_from / date_to / site_id filters.
+    total_expenses: int          # all statuses combined
     draft_expenses: int
     submitted_expenses: int
     returned_expenses: int
     approved_expenses: int
+    # NOTE: NO payment / financial / amount fields — ever.

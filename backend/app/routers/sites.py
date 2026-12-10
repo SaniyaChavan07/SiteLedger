@@ -101,28 +101,61 @@ def create_site(
     return site
 
 
-@router.get("", response_model=list[SiteOut])
+_SITE_SORT_ALLOWLIST: dict = {
+    "name": Site.name,
+    "created_at": Site.created_at,
+    "id": Site.id,
+}
+
+
+@router.get("", response_model=PaginatedResponse[SiteOut])
 def list_sites(
     current_user: CurrentUser,
     db: Annotated[Session, Depends(get_db)],
+    page_params: Annotated[PageParams, Depends(get_page_params)],
+    sort: Annotated[SortSpec, Depends(_get_sort_spec)],
+    search: str | None = Query(None, description="Filter by name (case-insensitive substring)"),
+    status: bool | None = Query(None, description="Filter by is_active: true=active, false=inactive"),
+    site_type_id: int | None = Query(None, description="Filter by site_type_id"),
 ):
-    from app.models import SiteAssignment, UserRole
+    """
+    Paginated site list.
+    Admin sees all sites; operator sees only their actively-assigned active sites.
+    Filters: search (name ilike), status (is_active bool), site_type_id.
+    Sort allowlist: name, created_at, id.
+    """
     if current_user.role == UserRole.ADMIN:
-        return db.query(Site).order_by(Site.id).all()
-
-    # Operator: only active sites with an active assignment
-    assigned = (
-        db.query(Site)
-        .join(SiteAssignment, SiteAssignment.site_id == Site.id)
-        .filter(
-            SiteAssignment.operator_id == current_user.id,
-            SiteAssignment.is_active.is_(True),
-            Site.is_active.is_(True),
+        stmt = select(Site)
+    else:
+        # Operator: only active sites with an active assignment
+        stmt = (
+            select(Site)
+            .join(SiteAssignment, SiteAssignment.site_id == Site.id)
+            .where(
+                SiteAssignment.operator_id == current_user.id,
+                SiteAssignment.is_active.is_(True),
+                Site.is_active.is_(True),
+            )
         )
-        .order_by(Site.id)
-        .all()
+
+    conditions = []
+    if search is not None:
+        conditions.append(Site.name.ilike(f"%{search}%"))
+    if status is not None:
+        conditions.append(Site.is_active.is_(status))
+    if site_type_id is not None:
+        conditions.append(Site.site_type_id == site_type_id)
+    if conditions:
+        stmt = stmt.where(and_(*conditions))
+
+    return paginate(
+        stmt,
+        page=page_params.page,
+        page_size=page_params.page_size,
+        sort=sort,
+        allowlist=_SITE_SORT_ALLOWLIST,
+        session=db,
     )
-    return assigned
 
 
 @router.get("/{site_id}", response_model=SiteOut)
