@@ -19,7 +19,7 @@ import { useAdminCharts, useAdminDashboard } from '../hooks/useAdminDashboard';
 import { formatCurrency } from '../utils/currency';
 import './DashboardPage.css';
 
-const COLORS = ['#2563eb', '#16a34a', '#f59e0b', '#dc2626', '#7c3aed', '#0891b2'];
+const COLORS = ['#34bfff', '#16a34a', '#f59e0b', '#dc2626', '#a675fa', '#0891b2'];
 
 export function AdminDashboardPage() {
   const [dateFrom, setDateFrom] = useState('');
@@ -67,10 +67,7 @@ export function AdminDashboardPage() {
           <ResponsiveContainer><LineChart data={chartData?.monthly_expense_trends ?? []}><CartesianGrid strokeDasharray='3 3' /><XAxis dataKey='month' /><YAxis tickFormatter={(value) => `₹${value}`} /><Tooltip formatter={(value) => formatCurrency(Number(value))} /><Line type='monotone' dataKey='total_amount' stroke='#2563eb' /></LineChart></ResponsiveContainer>
         </ChartCard>
         <ChartCard title='Site expenditure' summary='Expense totals by site.' empty={!chartData?.site_wise_expenditure.length}>
-          <ResponsiveContainer><BarChart data={chartData?.site_wise_expenditure ?? []}><CartesianGrid strokeDasharray='3 3' /><XAxis dataKey='site_name' /><YAxis tickFormatter={(value) => `₹${value}`} /><Tooltip formatter={(value) => formatCurrency(Number(value))} /><Bar dataKey='total_amount' fill='#16a34a' /></BarChart></ResponsiveContainer>
-        </ChartCard>
-        <ChartCard title='Supplier expenses' summary='Expense totals by supplier.' empty={!chartData?.supplier_wise_expenses.length}>
-          <ResponsiveContainer><BarChart data={chartData?.supplier_wise_expenses ?? []}><CartesianGrid strokeDasharray='3 3' /><XAxis dataKey='supplier_name' /><YAxis tickFormatter={(value) => `₹${value}`} /><Tooltip formatter={(value) => formatCurrency(Number(value))} /><Bar dataKey='total_amount' fill='#7c3aed' /></BarChart></ResponsiveContainer>
+          <ResponsiveContainer><BarChart data={chartData?.site_wise_expenditure ?? []}><CartesianGrid strokeDasharray='3 3' /><XAxis dataKey='site_name' /><YAxis tickFormatter={(value) => `₹${value}`} /><Tooltip formatter={(value) => formatCurrency(Number(value))} /><Bar dataKey='total_amount' fill='#46c2fc' /></BarChart></ResponsiveContainer>
         </ChartCard>
         <ChartCard title='Approval distribution' summary='Expense counts by approval status.' empty={!chartData?.approval_distribution.length}>
           <ResponsiveContainer><BarChart data={chartData?.approval_distribution ?? []}><CartesianGrid strokeDasharray='3 3' /><XAxis dataKey='status' /><YAxis /><Tooltip /><Bar dataKey='count' fill='#f59e0b' /></BarChart></ResponsiveContainer>
