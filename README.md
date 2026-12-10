@@ -66,84 +66,6 @@ any payment amounts or payment history.
 - API docs hidden in production, CORS allowlist enforced
 
 ---
-
-## Project Structure
-
-```
-siteledger/
-├── siteledger-backend/          # FastAPI backend
-│   ├── app/
-│   │   ├── routers/             # Route handlers (one file per domain)
-│   │   │   ├── users.py         # Auth + user management
-│   │   │   ├── sites.py         # Sites + operator assignment
-│   │   │   ├── suppliers.py     # Supplier CRUD
-│   │   │   ├── categories.py    # Site types, categories, materials
-│   │   │   ├── expenses.py      # Expense CRUD + invoice upload
-│   │   │   ├── approvals.py     # Approve / return / reject
-│   │   │   ├── payments.py      # Payment recording
-│   │   │   └── dashboard.py     # Admin and operator dashboards
-│   │   ├── services/
-│   │   │   ├── expense_service.py
-│   │   │   └── payment_service.py
-│   │   ├── models.py            # SQLAlchemy ORM models
-│   │   ├── schemas.py           # Pydantic request/response schemas
-│   │   ├── auth.py              # JWT + Argon2 helpers
-│   │   ├── dependencies.py      # FastAPI dependency injection
-│   │   ├── config.py            # Environment-based settings
-│   │   ├── database.py          # SQLAlchemy engine + session
-│   │   └── main.py              # App factory, middleware, router registration
-│   ├── tests/                   # Pytest test suite
-│   ├── Docs/
-│   │   ├── SCOPE.md             # MVP scope and business rules
-│   │   └── mvp-scope.md         # Detailed acceptance criteria
-│   ├── uploads/                 # Private supplier bill storage (gitignored)
-│   ├── seed.py                  # Development database seed script
-│   ├── requirements.txt
-│   └── .env.example             # Environment variable template
-│
-├── frontend/                    # React + Vite + TypeScript frontend
-│   ├── src/
-│   │   ├── api/                 # Axios/fetch API client modules
-│   │   ├── components/          # Reusable UI components
-│   │   ├── hooks/               # Custom React hooks
-│   │   ├── layouts/             # Page layout wrappers
-│   │   ├── pages/               # Route-level page components
-│   │   └── types/               # TypeScript type definitions
-│   └── .env.example             # Frontend environment variable template
-│
-├── .gitignore
-└── README.md
-```
-
----
-
-## API Overview
-
-| Method | Path | Role | Description |
-|---|---|---|---|
-| POST | `/api/auth/login` | Public | Obtain access + refresh tokens |
-| POST | `/api/auth/refresh` | Public | Rotate tokens using refresh token |
-| GET | `/api/auth/me` | Any | Current user profile |
-| POST | `/api/auth/change-password` | Any | Change own password |
-| GET/POST | `/api/users` | Admin | List and create users |
-| GET/PUT | `/api/users/{id}` | Admin | Get and update a user |
-| GET/POST | `/api/sites` | Admin/Operator | List and create sites |
-| POST | `/api/sites/{id}/assign-operator` | Admin | Assign operator to site |
-| GET/POST | `/api/suppliers` | Admin/Operator | Suppliers |
-| GET/POST | `/api/categories` | Admin/Operator | Expense categories |
-| GET/POST | `/api/materials` | Admin/Operator | Materials catalogue |
-| GET/POST | `/api/site-types` | Admin/Operator | Site types |
-| GET/POST | `/api/expenses` | Admin/Operator | Expenses |
-| POST | `/api/expenses/{id}/submit` | Operator | Submit for approval |
-| POST | `/api/expenses/{id}/upload-invoice` | Operator | Attach supplier bill |
-| GET | `/api/expenses/{id}/invoice` | Admin/Operator | Download invoice |
-| POST | `/api/expenses/{id}/approve` | Admin | Approve expense |
-| POST | `/api/expenses/{id}/return` | Admin | Return with reason |
-| POST | `/api/expenses/{id}/reject` | Admin | Reject with reason |
-| GET/POST | `/api/expenses/{id}/payments` | Admin | Payments for expense |
-| GET | `/api/dashboard/admin` | Admin | Financial summary |
-| GET | `/api/dashboard/operator` | Operator | Activity summary |
-
 ---
 
 ## Getting Started (Development)
@@ -185,32 +107,6 @@ Default seed credentials (development only — change before any real use):
 
 The frontend scaffold will be created on Day 4 using Vite.
 The `frontend/src/` folder structure is already in place.
-
----
-
-## Development Status
-
-| Area | Status |
-|---|---|
-| Backend API | Complete |
-| Authentication (JWT + Argon2 + refresh tokens) | Complete |
-| User management | Complete |
-| Site and site-type management | Complete |
-| Operator assignment | Complete |
-| Supplier management | Complete |
-| Expense categories and materials | Complete |
-| Expense CRUD and workflow | Complete |
-| Invoice upload and download | Complete |
-| Approval workflow | Complete |
-| Payment recording | Complete |
-| Role-specific dashboards | Complete |
-| Security hardening | Complete |
-| Backend tests | In progress |
-| Frontend scaffold | Day 4 |
-| Frontend implementation | Pending |
-| Production database (PostgreSQL) | Pending |
-| Production file storage | Pending |
-| Deployment | Pending |
 
 ---
 
@@ -454,17 +350,3 @@ Deployment:
     authorization.
 20. The application can be deployed to production
     with private invoice storage.
-
-## 12. Definition of Done
-
-The MVP is considered complete when:
-
-- Admin and operator workflows work end-to-end.
-- Role and site restrictions are verified.
-- Expense calculations are accurate.
-- Approval and payment workflows are correct.
-- Uploaded files remain private.
-- Backend tests pass.
-- Production deployment is functional.
-- Production environment secrets are protected.
-- Setup and deployment instructions are documented.
