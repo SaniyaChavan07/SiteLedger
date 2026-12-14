@@ -28,8 +28,8 @@ export function Sidebar({ navItems, open, onClose }: SidebarProps) {
 
       <aside className={['sidebar', open ? 'sidebar--open' : ''].filter(Boolean).join(' ')}>
         <div className='sidebar__logo'>
-          <span className='sidebar__logo-icon'>SL</span>
-          <span className='sidebar__logo-text'>SiteLedger</span>
+          <span className='sidebar__logo-icon'>SJGE</span>
+          <span className='sidebar__logo-text'>Shree Jay Ganesh Enterprises</span>
         </div>
 
         <nav className='sidebar__nav' aria-label='Main navigation'>
@@ -55,10 +55,6 @@ export function Sidebar({ navItems, open, onClose }: SidebarProps) {
             ))}
           </ul>
         </nav>
-
-        <div className='sidebar__footer'>
-          <span className='sidebar__footer-text'>v1.0 SiteLedger</span>
-        </div>
       </aside>
     </>
   );

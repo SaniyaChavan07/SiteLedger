@@ -64,8 +64,8 @@ export function LoginPage() {
     <div className='login-bg'>
       <div className='login-card'>
         <div className='login-card__logo'>
-          <span className='login-card__logo-icon'>SL</span>
-          <span className='login-card__logo-text'>SiteLedger</span>
+          <span className='login-card__logo-icon'>SJGE</span>
+          <span className='login-card__logo-text'>Shree Jay Ganesh Enterprises</span>
         </div>
         <h1 className='login-card__title'>Sign in to your account</h1>
         <p className='login-card__subtitle'>Construction site expense management</p>
@@ -85,7 +85,7 @@ export function LoginPage() {
               id='email'
               type='email'
               className={['login-form__input', errors.email ? 'login-form__input--error' : ''].filter(Boolean).join(' ')}
-              placeholder='you@example.com'
+              placeholder='Enter your mail'
               autoComplete='email'
               value={email}
               onChange={(e) => setEmail(e.target.value)}
