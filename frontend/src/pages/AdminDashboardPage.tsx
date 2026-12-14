@@ -60,7 +60,7 @@ export function AdminDashboardPage() {
       <div className='dashboard-charts'>
         <ChartCard title='Expenses by category' summary='Approved and unapproved expenses grouped by category.' empty={!chartData?.expenses_by_category.length}>
           <ResponsiveContainer><PieChart><Pie data={chartData?.expenses_by_category ?? []} dataKey='total_amount' nameKey='category_name' outerRadius={90}>
-            {(chartData?.expenses_by_category ?? []).map((entry, index) => <Cell key={entry.category_name} fill={COLORS[index % COLORS.length]} />)}
+            {(chartData?.expenses_by_category ?? []).map((entry, index) =><Cell key={entry.category_name} fill={COLORS[index % COLORS.length]} />)}
           </Pie><Tooltip formatter={(value) => formatCurrency(Number(value))} /><Legend /></PieChart></ResponsiveContainer>
         </ChartCard>
         <ChartCard title='Monthly expense trend' summary='Monthly totals from the selected period.' empty={!chartData?.monthly_expense_trends.length}>
