@@ -1,5 +1,5 @@
 import { apiFetch } from './apiClient';
-import type { SiteCreate, SiteOut, SiteUpdate } from '../types/models';
+import type { SiteCreate, SiteOut, SiteUpdate, SiteFinancialSummaryOut } from '../types/models';
 import type { Paginated, PaginationQuery } from '../types/pagination';
 import type { AdminExpenseOut } from '../types/expenses';
 import type { SiteSummaryOut, TimelineEventOut } from '../types/models';
@@ -48,6 +48,10 @@ export function listSiteExpenses<T = AdminExpenseOut>(siteId: number, query: Pag
 
 export function getSiteSummary(siteId: number): Promise<SiteSummaryOut> {
   return apiFetch(`/api/v1/sites/${siteId}/summary`);
+}
+
+export function getSiteFinancialSummary(siteId: number): Promise<SiteFinancialSummaryOut> {
+  return apiFetch(`/api/v1/sites/${siteId}/financial-summary`);
 }
 
 export function listSiteActivity(siteId: number, query: PaginationQuery): Promise<Paginated<TimelineEventOut>> {

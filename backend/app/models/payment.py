@@ -16,7 +16,7 @@ if TYPE_CHECKING:
 
 class Payment(Base):
     """
-    Records a single payment transaction against an approved expense.
+    Records a single payment transaction against an approved or recorded expense.
 
     Rules:
     - Only APPROVED expenses can receive payments.

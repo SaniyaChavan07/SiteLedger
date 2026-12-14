@@ -56,6 +56,9 @@ class ExpenseCreate(BaseModel):
     supplier_invoice_number: str | None = None
     invoice_date: date | None = None
     notes: str | None = None
+    recipient_name: str | None = None
+    recipient_address: str | None = None
+    recipient_gstin: str | None = None
     additional_charges: Decimal = Decimal("0.00")
     items: list[ExpenseItemIn]
 
@@ -81,6 +84,9 @@ class ExpenseUpdate(BaseModel):
     supplier_invoice_number: str | None = None
     invoice_date: date | None = None
     notes: str | None = None
+    recipient_name: str | None = None
+    recipient_address: str | None = None
+    recipient_gstin: str | None = None
     additional_charges: Decimal | None = None
     items: list[ExpenseItemIn] | None = None
 
@@ -265,15 +271,13 @@ class PaymentOut(BaseModel):
 class AdminDashboardOut(BaseModel):
     total_sites: int
     active_sites: int
-    inactive_sites: int
-    total_operators: int
-    active_operators: int
-    total_expenses: int
-    pending_approval: int
-    approved_total: Decimal
-    rejected_count: int
+    inactive_sites: int = 0
+    total_expenses: Decimal
     total_paid: Decimal
     total_outstanding: Decimal
+    pending_approval: int = 0
+    approved_total: Decimal = Decimal("0.00")
+    rejected_count: int = 0
 
 
 class OperatorDashboardOut(BaseModel):

@@ -50,9 +50,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       throw new Error('Account is disabled');
     }
 
+    if (profile.role !== 'ADMIN') {
+      clearToken();
+      throw new Error('Only administrator accounts can access SiteLedger');
+    }
+
     setUser(profile);
-    const dest = profile.role === 'ADMIN' ? '/admin' : '/operator';
-    navigate(dest, { replace: true });
+    navigate('/admin', { replace: true });
   }, [navigate]);
 
   const logout = useCallback(() => {

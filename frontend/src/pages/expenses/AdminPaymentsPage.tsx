@@ -28,19 +28,14 @@ import {
   StatCard,
 } from '../../components';
 import type { Column } from '../../components';
-import { listExpenses, getAdminExpense, downloadAttachment } from '../../api/expenseApi';
-import { listPayments, recordPayment, uploadPaymentProof, listPaymentProofs } from '../../api/paymentApi';
+import { listExpenses, getAdminExpense, downloadPaymentReceipt } from '../../api/expenseApi';
+import { listPayments, recordPayment } from '../../api/paymentApi';
 import { listSites } from '../../api/siteApi';
 import { listSuppliers } from '../../api/supplierApi';
-import type { AdminExpenseOut, PaymentOut, PaymentCreate, AttachmentOut } from '../../types/expenses';
+import type { AdminExpenseOut, PaymentOut, PaymentCreate } from '../../types/expenses';
 import type { SiteOut, SupplierOut } from '../../types/models';
 import { formatINR, formatDate } from '../../types/models';
 import { ApiError } from '../../api/apiClient';
-import {
-  attachmentFileIcon,
-  formatAttachmentSize,
-  getAttachmentFileError,
-} from './expenseHelpers';
 import '../ManagementPage.css';
 import './AdminPaymentsPage.css';
 
@@ -292,16 +287,6 @@ function PaymentDetailView({ expenseId }: { expenseId: number }) {
   const [referenceNumber, setReferenceNumber] = useState('');
   const [notes, setNotes] = useState('');
 
-  // Proof upload state
-  const [proofUploadOpen, setProofUploadOpen] = useState(false);
-  const [paymentToUpload, setPaymentToUpload] = useState<number | null>(null);
-  const [proofFile, setProofFile] = useState<File | null>(null);
-  const [proofError, setProofError] = useState<string | null>(null);
-  const [uploadingProof, setUploadingProof] = useState(false);
-  const [downloadingProofId, setDownloadingProofId] = useState<number | null>(null);
-  const [proofAttachments, setProofAttachments] = useState<Record<number, AttachmentOut[]>>({});
-  const [proofLoadErrors, setProofLoadErrors] = useState<Record<number, string>>({});
-
   const fetchAll = useCallback(async () => {
     const [exp, pmts, sts, sups] = await Promise.all([
       getAdminExpense(expenseId),
@@ -309,28 +294,7 @@ function PaymentDetailView({ expenseId }: { expenseId: number }) {
       listSites(),
       listSuppliers(),
     ]);
-    const proofs: Record<number, AttachmentOut[]> = {};
-    const proofErrors: Record<number, string> = {};
-    const proofResults = await Promise.all(pmts.map(async (payment) => {
-      try {
-        return {
-          paymentId: payment.id,
-          attachments: await listPaymentProofs(expenseId, payment.id),
-          error: null,
-        };
-      } catch (err) {
-        return {
-          paymentId: payment.id,
-          attachments: [],
-          error: err instanceof Error ? err.message : 'Failed to load payment proof files.',
-        };
-      }
-    }));
-    for (const result of proofResults) {
-      proofs[result.paymentId] = result.attachments;
-      if (result.error) proofErrors[result.paymentId] = result.error;
-    }
-    return { exp, pmts, sts, sups, proofs, proofErrors };
+    return { exp, pmts, sts, sups };
   }, [expenseId]);
 
   const applyAll = useCallback((data: Awaited<ReturnType<typeof fetchAll>>) => {
@@ -338,8 +302,6 @@ function PaymentDetailView({ expenseId }: { expenseId: number }) {
     setPayments(data.pmts);
     setSites(data.sts);
     setSuppliers(data.sups);
-    setProofAttachments(data.proofs);
-    setProofLoadErrors(data.proofErrors);
     setError(null);
     setLoading(false);
     setLoadedExpenseId(expenseId);
@@ -360,41 +322,6 @@ function PaymentDetailView({ expenseId }: { expenseId: number }) {
       }
     }
   }, [applyAll, expenseId, fetchAll]);
-
-  async function handleUploadProof() {
-    if (!proofFile || paymentToUpload === null) return;
-
-    setUploadingProof(true);
-    setProofError(null);
-
-    try {
-      await uploadPaymentProof(expenseId, paymentToUpload, proofFile);
-      setProofUploadOpen(false);
-      setProofFile(null);
-      setSuccessMsg('Payment proof uploaded successfully.');
-      // Reload to show the new proof
-      void loadAll();
-    } catch (err) {
-      if (err instanceof ApiError) {
-        setProofError(err.message);
-      } else {
-        setProofError(err instanceof Error ? err.message : 'Upload failed.');
-      }
-    } finally {
-      setUploadingProof(false);
-    }
-  }
-
-  async function handleDownloadProof(att: AttachmentOut) {
-    setDownloadingProofId(att.id);
-    try {
-      await downloadAttachment(att.id);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Download failed');
-    } finally {
-      setDownloadingProofId(null);
-    }
-  }
 
   useEffect(() => {
     if (!Number.isSafeInteger(expenseId) || expenseId <= 0) return;
@@ -467,9 +394,16 @@ function PaymentDetailView({ expenseId }: { expenseId: number }) {
     };
 
     try {
-      await recordPayment(expenseId, payload);
+      const payment = await recordPayment(expenseId, payload);
+      let receiptMessage = 'Payment recorded successfully.';
+      try {
+        await downloadPaymentReceipt(expenseId, payment.id);
+      } catch (receiptError) {
+        const detail = receiptError instanceof Error ? receiptError.message : 'Unknown error';
+        receiptMessage += ` Receipt could not be downloaded: ${detail}`;
+      }
       setFormOpen(false);
-      setSuccessMsg('Payment recorded successfully.');
+      setSuccessMsg(receiptMessage);
       // Reload expense and payments so summary updates from backend
       void loadAll();
     } catch (err) {
@@ -604,12 +538,10 @@ function PaymentDetailView({ expenseId }: { expenseId: number }) {
                   <th>Method</th>
                   <th>Reference</th>
                   <th>Notes</th>
-                  <th>Proof</th>
                 </tr>
               </thead>
               <tbody>
                 {payments.map((p) => {
-                  const paymentProofs = proofAttachments[p.id] || [];
                   return (
                     <tr key={p.id}>
                       <td style={{ whiteSpace: 'nowrap' }}>{formatDate(p.payment_date)}</td>
@@ -619,42 +551,6 @@ function PaymentDetailView({ expenseId }: { expenseId: number }) {
                         <code style={{ fontSize: 'var(--text-xs)' }}>{p.reference_number ?? '—'}</code>
                       </td>
                       <td className='reason-cell'>{p.remarks ?? '—'}</td>
-                      <td>
-                        <div style={{ display: 'flex', gap: 'var(--space-2)', flexWrap: 'wrap', alignItems: 'center' }}>
-                          {paymentProofs.map((att) => (
-                            <div key={att.id} style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-2)' }}>
-                              <span>{attachmentFileIcon(att.mime_type)}</span>
-                              <span>{att.original_filename}</span>
-                              <Button
-                                variant='ghost'
-                                size='sm'
-                                disabled={downloadingProofId === att.id}
-                                onClick={() => void handleDownloadProof(att)}
-                                style={{ fontSize: 'var(--text-xs)' }}
-                              >
-                                {downloadingProofId === att.id ? <Spinner size={12} /> : 'Download'}
-                              </Button>
-                            </div>
-                          ))}
-                          {proofLoadErrors[p.id] && (
-                            <span role='alert' style={{ color: 'var(--color-rejected)', fontSize: 'var(--text-xs)' }}>
-                              Could not load proof files: {proofLoadErrors[p.id]}
-                            </span>
-                          )}
-                          <Button
-                            variant='secondary'
-                            size='sm'
-                            onClick={() => {
-                              setPaymentToUpload(p.id);
-                              setProofFile(null);
-                              setProofError(null);
-                              setProofUploadOpen(true);
-                            }}
-                          >
-                            + Upload
-                          </Button>
-                        </div>
-                      </td>
                     </tr>
                   );
                 })}
@@ -663,68 +559,6 @@ function PaymentDetailView({ expenseId }: { expenseId: number }) {
           )}
         </div>
       </div>
-
-      {/* ── Proof upload modal ─────────────────────────────────────── */}
-      <Modal
-        open={proofUploadOpen}
-        onClose={() => { setProofUploadOpen(false); setProofFile(null); setProofError(null); }}
-        title='Upload Payment Proof'
-        width='420px'
-        footer={
-          <>
-            <Button
-              variant='ghost'
-              onClick={() => { setProofUploadOpen(false); setProofFile(null); setProofError(null); }}
-              disabled={uploadingProof}
-            >
-              Cancel
-            </Button>
-            <Button
-              onClick={() => void handleUploadProof()}
-              disabled={uploadingProof || !proofFile}
-            >
-              {uploadingProof ? <><Spinner size={14} /> Uploading…</> : 'Upload Proof'}
-            </Button>
-          </>
-        }
-      >
-        {proofError && (
-          <div className='payment-form-error' role='alert' style={{ marginBottom: 'var(--space-4)' }}>
-            {proofError}
-          </div>
-        )}
-
-        <p style={{ fontSize: 'var(--text-sm)', color: 'var(--color-text-secondary)', marginBottom: 'var(--space-4)' }}>
-          Upload optional proof document (jpeg, png, pdf, max 5 MB) for payment #{paymentToUpload}.
-        </p>
-
-        <div>
-          <input
-            type='file'
-            accept='.pdf,.jpg,.jpeg,.png'
-            aria-label='Payment proof file'
-            data-testid='payment-proof-file-input'
-            onChange={(e) => {
-              const file = e.target.files?.[0];
-              e.currentTarget.value = '';
-              setProofFile(null);
-              if (!file) {
-                setProofError(null);
-                return;
-              }
-              const fileError = getAttachmentFileError(file);
-              setProofError(fileError);
-              if (!fileError) setProofFile(file);
-            }}
-            style={{ fontSize: 'var(--text-sm)' }}
-          />
-          {proofFile && (
-            <p style={{ fontSize: 'var(--text-xs)', color: 'var(--color-text-secondary)', marginTop: 'var(--space-2)' }}>
-              Selected: {proofFile.name} ({formatAttachmentSize(proofFile.size)})
-            </p>
-          )}
-        </div>
-      </Modal>
 
       {/* ── Record payment modal ─────────────────────────────────────── */}
       <Modal

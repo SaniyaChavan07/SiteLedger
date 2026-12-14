@@ -9,7 +9,7 @@ BACKEND_DIR = Path(__file__).resolve().parents[2]
 
 
 class Settings(BaseSettings):
-    app_name: str = "SiteLedger API"
+    app_name: str = "Shree Jay Ganesh Enterprises API"
     app_env: str = "development"
 
     database_url: str

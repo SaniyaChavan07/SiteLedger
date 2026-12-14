@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { ApiError } from '../api/apiClient';
 import { useAuth } from '../auth';
+import { BrandLogo } from '../components';
 import './LoginPage.css';
 
 /** Login page -- wired to POST /api/v1/auth/login.
@@ -63,10 +64,7 @@ export function LoginPage() {
   return (
     <div className='login-bg'>
       <div className='login-card'>
-        <div className='login-card__logo'>
-          <span className='login-card__logo-icon'>SJGE</span>
-          <span className='login-card__logo-text'>Shree Jay Ganesh Enterprises</span>
-        </div>
+        <BrandLogo size="lg" showText={true} />
         <h1 className='login-card__title'>Sign in to your account</h1>
         <p className='login-card__subtitle'>Construction site expense management</p>
 

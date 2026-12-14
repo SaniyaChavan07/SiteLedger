@@ -17,7 +17,7 @@ interface AppLayoutProps {
 }
 
 /** Shared shell: sidebar + topbar + scrollable page content.
- *  AdminLayout and OperatorLayout both use this, passing role-specific nav. */
+ *  AdminLayout supplies the administrator navigation. */
 export function AppLayout({ navItems, children }: AppLayoutProps) {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const location = useLocation();

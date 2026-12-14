@@ -13,7 +13,6 @@ export function UserFormModal({ onClose, onSuccess }: UserFormModalProps) {
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
-  const [role, setRole] = useState('SITE_OPERATOR');
   const [submitting, setSubmitting] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
 
@@ -23,7 +22,6 @@ export function UserFormModal({ onClose, onSuccess }: UserFormModalProps) {
     if (!email.trim()) e.email = 'Email is required';
     if (!password) e.password = 'Password is required';
     else if (password.length < 8) e.password = 'Password must be at least 8 characters';
-    if (!role) e.role = 'Role is required';
     setErrors(e);
     return Object.keys(e).length === 0;
   }
@@ -38,7 +36,7 @@ export function UserFormModal({ onClose, onSuccess }: UserFormModalProps) {
         full_name: fullName.trim(),
         email: email.trim().toLowerCase(),
         password,
-        role,
+        role: 'ADMIN',
       });
       onSuccess(result);
     } catch (err) {
@@ -76,12 +74,6 @@ export function UserFormModal({ onClose, onSuccess }: UserFormModalProps) {
         </FormField>
         <FormField id='uf-pass' label='Password' required error={errors.password}>
           <input className='form-input' type='password' value={password} onChange={(e) => setPassword(e.target.value)} />
-        </FormField>
-        <FormField id='uf-role' label='Role' required error={errors.role}>
-          <select className='form-select' value={role} onChange={(e) => setRole(e.target.value)}>
-            <option value='SITE_OPERATOR'>Site Operator</option>
-            <option value='ADMIN'>Admin</option>
-          </select>
         </FormField>
       </form>
     </Modal>

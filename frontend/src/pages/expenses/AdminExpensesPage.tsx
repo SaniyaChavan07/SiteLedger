@@ -10,7 +10,7 @@ import type { Column } from '../../components';
 import type { ExpenseStatus } from '../../components';
 import { listExpensesPage } from '../../api/expenseApi';
 import { useFetch } from '../../hooks/useFetch';
-import type { OperatorExpenseOut } from '../../types/expenses';
+import type { AdminExpenseOut } from '../../types/expenses';
 import { formatINR, formatDate } from '../../types/models';
 import { EXPENSE_STATUS_OPTIONS } from './expenseStatusOptions';
 import '../ManagementPage.css';
@@ -19,7 +19,7 @@ export function AdminExpensesPage() {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
   const [statusFilter, setStatusFilter] = useState('');
-  const fetcher = useCallback(() => listExpensesPage<OperatorExpenseOut>({
+  const fetcher = useCallback(() => listExpensesPage<AdminExpenseOut>({
     page,
     page_size: pageSize,
     approval_status: statusFilter || undefined,
@@ -27,7 +27,7 @@ export function AdminExpensesPage() {
   const { data, loading, error, reload } = useFetch(fetcher, [page, pageSize, statusFilter]);
   const navigate = useNavigate();
 
-  const columns: Column<OperatorExpenseOut>[] = [
+  const columns: Column<AdminExpenseOut>[] = [
     {
       key: 'num',
       header: 'Expense #',

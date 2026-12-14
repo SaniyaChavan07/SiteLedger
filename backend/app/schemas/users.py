@@ -9,7 +9,7 @@ class UserCreate(BaseModel):
     full_name: str
     email: EmailStr
     password: str
-    role: UserRole = UserRole.SITE_OPERATOR
+    role: UserRole = UserRole.ADMIN
 
     @field_validator("full_name")
     @classmethod
@@ -22,6 +22,13 @@ class UserCreate(BaseModel):
     @classmethod
     def normalise_email(cls, v: str) -> str:
         return v.strip().lower()
+
+    @field_validator("role")
+    @classmethod
+    def administrator_only(cls, value: UserRole) -> UserRole:
+        if value is not UserRole.ADMIN:
+            raise ValueError("Only administrator accounts can be created")
+        return value
 
 
 class UserOut(BaseModel):

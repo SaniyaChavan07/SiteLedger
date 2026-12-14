@@ -13,11 +13,11 @@ from app.models import (
     ApprovalDecision,
     ApprovalStatus,
     AuditLog,
+    Budget,
     Expense,
     ExpenseApprovalEvent,
     Payment,
     Site,
-    SiteAssignment,
     SiteType,
     Supplier,
     UserRole,
@@ -26,6 +26,7 @@ from app.schemas.expenses import AdminExpenseOut, OperatorExpenseOut
 from app.schemas.pagination import PaginatedResponse
 from app.schemas.sites import (
     SiteCreate,
+    SiteFinancialSummaryOut,
     SiteOut,
     SiteSummaryOut,
     ApprovalHistoryCounts,
@@ -84,9 +85,22 @@ def create_site(
         site_code=payload.site_code,
         address=payload.address,
         site_type_id=payload.site_type_id,
+        description=payload.description,
+        city=payload.city,
+        state=payload.state,
+        pin_code=payload.pin_code,
+        client_name=payload.client_name,
+        start_date=payload.start_date,
+        expected_completion_date=payload.expected_completion_date,
+        budget=payload.budget,
     )
     db.add(site)
     db.flush()  # get site.id before audit
+    budget_record = Budget(
+        site_id=site.id,
+        approved_amount=payload.budget,
+    )
+    db.add(budget_record)
     audit_service.log(
         db,
         actor_user_id=admin.id,
@@ -118,26 +132,7 @@ def list_sites(
     status: bool | None = Query(None, description="Filter by is_active: true=active, false=inactive"),
     site_type_id: int | None = Query(None, description="Filter by site_type_id"),
 ):
-    """
-    Paginated site list.
-    Admin sees all sites; operator sees only their actively-assigned active sites.
-    Filters: search (name ilike), status (is_active bool), site_type_id.
-    Sort allowlist: name, created_at, id.
-    """
-    if current_user.role == UserRole.ADMIN:
-        stmt = select(Site)
-    else:
-        # Operator: only active sites with an active assignment
-        stmt = (
-            select(Site)
-            .join(SiteAssignment, SiteAssignment.site_id == Site.id)
-            .where(
-                SiteAssignment.operator_id == current_user.id,
-                SiteAssignment.is_active.is_(True),
-                Site.is_active.is_(True),
-            )
-        )
-
+    stmt = select(Site)
     conditions = []
     if search is not None:
         conditions.append(Site.name.ilike(f"%{search}%"))
@@ -191,6 +186,35 @@ def update_site(
     if payload.address is not None:
         site.address = payload.address
         changed_fields.append("address")
+    if payload.description is not None:
+        site.description = payload.description
+        changed_fields.append("description")
+    if payload.city is not None:
+        site.city = payload.city
+        changed_fields.append("city")
+    if payload.state is not None:
+        site.state = payload.state
+        changed_fields.append("state")
+    if payload.pin_code is not None:
+        site.pin_code = payload.pin_code
+        changed_fields.append("pin_code")
+    if payload.client_name is not None:
+        site.client_name = payload.client_name
+        changed_fields.append("client_name")
+    if payload.start_date is not None:
+        site.start_date = payload.start_date
+        changed_fields.append("start_date")
+    if payload.expected_completion_date is not None:
+        site.expected_completion_date = payload.expected_completion_date
+        changed_fields.append("expected_completion_date")
+    if payload.budget is not None:
+        site.budget = payload.budget
+        changed_fields.append("budget")
+        budget_record = db.query(Budget).filter(Budget.site_id == site_id).first()
+        if budget_record is None:
+            db.add(Budget(site_id=site_id, approved_amount=payload.budget))
+        else:
+            budget_record.approved_amount = payload.budget
 
     audit_service.log(
         db,
@@ -339,6 +363,86 @@ def get_site_summary(
     )
 
 
+# ── Site financial summary (task 5.4) ────────────────────────────────────────
+
+@router.get("/{site_id}/financial-summary", response_model=SiteFinancialSummaryOut)
+def get_site_financial_summary(
+    site_id: int,
+    _admin: AdminUser,
+    db: Annotated[Session, Depends(get_db)],
+):
+    """
+    Admin-only flattened financial summary for a single site.
+
+    Computed entirely via SQL aggregates:
+    - total_expenses: SUM of all expense total_amounts for this site.
+    - total_paid: SUM of all Payment amounts on this site's expenses.
+    - outstanding: max(total_expenses - total_paid, 0).
+    - total_expense_records: COUNT of expense rows.
+    - budget_utilization: total_expenses / budget * 100 (0 if budget = 0).
+    - remaining_budget: budget - total_expenses.
+    - is_over_budget: total_expenses > budget.
+    - over_budget_amount: max(total_expenses - budget, 0).
+    """
+    _ = _admin
+    site = db.get(Site, site_id)
+    if site is None:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Site not found")
+
+    zero = Decimal("0")
+
+    # Aggregate expense totals for this site in a single query.
+    expense_agg = (
+        db.query(
+            func.count(Expense.id).label("total_expense_records"),
+            func.coalesce(func.sum(Expense.total_amount), zero).label("total_expenses"),
+        )
+        .filter(Expense.site_id == site_id)
+        .one()
+    )
+    total_expense_records: int = int(expense_agg.total_expense_records or 0)
+    total_expenses: Decimal = Decimal(str(expense_agg.total_expenses or zero))
+
+    # Total paid: SUM of Payment.amount joined through expenses on this site.
+    total_paid_raw = (
+        db.query(func.coalesce(func.sum(Payment.amount), zero))
+        .join(Expense, Expense.id == Payment.expense_id)
+        .filter(Expense.site_id == site_id)
+        .scalar()
+    )
+    total_paid: Decimal = Decimal(str(total_paid_raw or zero))
+
+    budget_record = db.query(Budget).filter(Budget.site_id == site_id).first()
+    budget: Decimal = Decimal(str(
+        budget_record.approved_amount if budget_record is not None else (site.budget or zero)
+    ))
+
+    outstanding: Decimal = max(total_expenses - total_paid, zero)
+    budget_utilization: Decimal = (
+        (total_expenses / budget * Decimal("100")).quantize(Decimal("0.01"))
+        if budget > zero
+        else zero
+    )
+    remaining_budget: Decimal = budget - total_expenses
+    is_over_budget: bool = total_expenses > budget
+    over_budget_amount: Decimal = max(total_expenses - budget, zero)
+
+    return SiteFinancialSummaryOut(
+        site_id=site.id,
+        site_name=site.name,
+        site_code=site.site_code,
+        budget=budget,
+        total_expenses=total_expenses,
+        total_paid=total_paid,
+        outstanding=outstanding,
+        total_expense_records=total_expense_records,
+        budget_utilization=budget_utilization,
+        remaining_budget=remaining_budget,
+        is_over_budget=is_over_budget,
+        over_budget_amount=over_budget_amount,
+    )
+
+
 # ── Site expense history (task 3.1) ──────────────────────────────────────────
 
 def _admin_expense_out(expense: Expense, db: Session) -> AdminExpenseOut:
@@ -352,7 +456,7 @@ def _admin_expense_out(expense: Expense, db: Session) -> AdminExpenseOut:
     return data
 
 
-@router.get("/{site_id}/expenses", response_model=None)
+@router.get("/{site_id}/expenses", response_model=PaginatedResponse[AdminExpenseOut])
 def site_expense_history(
     site: Annotated[Site, Depends(check_site_access)],
     current_user: CurrentUser,
@@ -363,27 +467,8 @@ def site_expense_history(
     date_to: date | None = Query(None, description="created_at <= date (UTC)"),
     supplier_id: int | None = Query(None, description="Filter by supplier"),
     category_id: int | None = Query(None, description="Filter by expense category"),
-    approval_status: str | None = Query(
-        None, description="Filter by approval status (DRAFT/SUBMITTED/RETURNED/APPROVED/REJECTED)"
-    ),
+    approval_status: str | None = Query(None, description="Filter by approval status"),
 ):
-    """
-    Paginated, filtered expense history for one site.
-
-    - Admin: ALL expenses for the site, including expenses created by
-      previous operators. Response items are AdminExpenseOut (payment
-      summary derived from Payment rows).
-    - Operator: only expenses created_by == current_user.id, and only on
-      a site they are actively assigned to (check_site_access enforces
-      active assignment + active site). Items are OperatorExpenseOut —
-      no payment fields ever.
-    - Filters: date_from/date_to on created_at, supplier_id, category_id,
-      approval_status.
-    - Sort allowlist: created_at, approval_status, id (+ total_amount for
-      admin only).
-    """
-    is_admin = current_user.role == UserRole.ADMIN
-
     status_filter: ApprovalStatus | None = None
     if approval_status is not None:
         try:
@@ -395,9 +480,6 @@ def site_expense_history(
             )
 
     stmt = select(Expense).where(Expense.site_id == site.id)
-    if not is_admin:
-        stmt = stmt.where(Expense.created_by == current_user.id)
-
     conditions = []
     if date_from is not None:
         conditions.append(
@@ -416,29 +498,16 @@ def site_expense_history(
     if conditions:
         stmt = stmt.where(*conditions)
 
-    allowlist = _ADMIN_EXPENSE_SORT if is_admin else _OPERATOR_EXPENSE_SORT
-
     result = paginate(
         stmt,
         page=page_params.page,
         page_size=page_params.page_size,
         sort=sort,
-        allowlist=allowlist,
+        allowlist=_ADMIN_EXPENSE_SORT,
         session=db,
     )
-
-    if is_admin:
-        items = [_admin_expense_out(e, db) for e in result["items"]]
-        return PaginatedResponse[AdminExpenseOut](
-            items=items,
-            total=result["total"],
-            page=result["page"],
-            page_size=result["page_size"],
-            total_pages=result["total_pages"],
-        )
-
-    items = [OperatorExpenseOut.model_validate(e) for e in result["items"]]
-    return PaginatedResponse[OperatorExpenseOut](
+    items = [_admin_expense_out(e, db) for e in result["items"]]
+    return PaginatedResponse[AdminExpenseOut](
         items=items,
         total=result["total"],
         page=result["page"],

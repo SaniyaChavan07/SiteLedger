@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
 
 from pydantic import BaseModel, field_validator
@@ -16,6 +16,14 @@ class SiteCreate(BaseModel):
     site_code: str
     address: str | None = None
     site_type_id: int
+    description: str | None = None
+    city: str | None = None
+    state: str | None = None
+    pin_code: str | None = None
+    client_name: str | None = None
+    start_date: date | None = None
+    expected_completion_date: date | None = None
+    budget: Decimal = Decimal("0.00")
 
     @field_validator("name", "site_code")
     @classmethod
@@ -29,6 +37,14 @@ class SiteUpdate(BaseModel):
     name: str | None = None
     address: str | None = None
     site_type_id: int | None = None
+    description: str | None = None
+    city: str | None = None
+    state: str | None = None
+    pin_code: str | None = None
+    client_name: str | None = None
+    start_date: date | None = None
+    expected_completion_date: date | None = None
+    budget: Decimal | None = None
 
 
 class SiteOut(BaseModel):
@@ -40,6 +56,13 @@ class SiteOut(BaseModel):
     budget: Decimal
     is_active: bool
     created_at: datetime
+    description: str | None
+    city: str | None
+    state: str | None
+    pin_code: str | None
+    client_name: str | None
+    start_date: date | None
+    expected_completion_date: date | None
     model_config = {"from_attributes": True}
 
 
@@ -76,6 +99,22 @@ class SiteSummaryOut(BaseModel):
     draft_count: int
     supplier_summary: list[SupplierSummaryItem]
     approval_history_counts: ApprovalHistoryCounts
+
+
+class SiteFinancialSummaryOut(BaseModel):
+    site_id: int
+    site_name: str
+    site_code: str
+    budget: Decimal
+    total_expenses: Decimal
+    total_paid: Decimal
+    outstanding: Decimal
+    total_expense_records: int
+    budget_utilization: Decimal
+    remaining_budget: Decimal
+    is_over_budget: bool
+    over_budget_amount: Decimal
+    model_config = {"from_attributes": True}
 
 
 class TimelineEventOut(BaseModel):

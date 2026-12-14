@@ -1,35 +1,33 @@
 /**
- * Expense API — covers expense CRUD, submission, approval workflow,
- * attachment upload/download, and approval history.
+ * Admin expense API — CRUD, approval workflow, generated invoices,
+ * attachment downloads, and approval history.
  *
  * All endpoints use the centralized apiFetch client which injects the
- * Bearer token automatically.  File uploads use a separate helper that
- * sends multipart/form-data WITHOUT the Content-Type header so the
- * browser can set the boundary.
+ * Bearer token automatically.
  */
 
 import { apiFetch, getToken } from './apiClient';
 import type {
-  OperatorExpenseOut,
   AdminExpenseOut,
   ExpenseCreate,
   ExpenseUpdate,
-  AttachmentOut,
   ApprovalEventOut,
   InitialPaymentIn,
+  PaymentCreate,
+  PaymentOut,
 } from '../types/expenses';
 import type { Paginated, PaginationQuery } from '../types/pagination';
 
 const BASE = '/api/v1/expenses';
 
-// ── Operator-scoped expense calls ────────────────────────────────────────────
+// ── Administrator expense calls ──────────────────────────────────────────────
 
-/** List expenses; the response shape depends on the authenticated user's role. */
-export function listExpenses<T extends OperatorExpenseOut = OperatorExpenseOut>(): Promise<T[]> {
+/** List expenses for administrator tools. */
+export function listExpenses<T extends AdminExpenseOut = AdminExpenseOut>(): Promise<T[]> {
   return apiFetch<Paginated<T>>(`${BASE}?page_size=100`).then((page) => page.items);
 }
 
-export function listExpensesPage<T extends OperatorExpenseOut = OperatorExpenseOut>(
+export function listExpensesPage<T extends AdminExpenseOut = AdminExpenseOut>(
   query: PaginationQuery & Record<string, string | number | undefined>
 ): Promise<Paginated<T>> {
   const params = new URLSearchParams();
@@ -39,69 +37,30 @@ export function listExpensesPage<T extends OperatorExpenseOut = OperatorExpenseO
   return apiFetch(`${BASE}?${params.toString()}`);
 }
 
-/** Get a single expense by ID.  Returns operator or admin view depending on role. */
-export function getExpense(id: number): Promise<OperatorExpenseOut> {
-  return apiFetch<OperatorExpenseOut>(`${BASE}/${id}`);
+/** Get a single expense by ID. */
+export function getExpense(id: number): Promise<AdminExpenseOut> {
+  return apiFetch<AdminExpenseOut>(`${BASE}/${id}`);
 }
 
-/** Create a new expense (always starts as DRAFT). */
-export function createExpense(payload: ExpenseCreate): Promise<OperatorExpenseOut> {
-  return apiFetch<OperatorExpenseOut>(BASE, {
+/** Create a directly recorded expense. */
+export function createExpense(payload: ExpenseCreate): Promise<AdminExpenseOut> {
+  return apiFetch<AdminExpenseOut>(BASE, {
     method: 'POST',
     body: JSON.stringify(payload),
   });
 }
 
 /** Update a DRAFT or RETURNED expense. */
-export function updateExpense(id: number, payload: ExpenseUpdate): Promise<OperatorExpenseOut> {
-  return apiFetch<OperatorExpenseOut>(`${BASE}/${id}`, {
+export function updateExpense(id: number, payload: ExpenseUpdate): Promise<AdminExpenseOut> {
+  return apiFetch<AdminExpenseOut>(`${BASE}/${id}`, {
     method: 'PATCH',
     body: JSON.stringify(payload),
   });
 }
 
 /** Submit a DRAFT or RETURNED expense for admin review. */
-export function submitExpense(id: number): Promise<OperatorExpenseOut> {
-  return apiFetch<OperatorExpenseOut>(`${BASE}/${id}/submit`, { method: 'POST' });
-}
-
-// ── Attachment ────────────────────────────────────────────────────────────────
-
-/**
- * Upload an invoice attachment via multipart/form-data.
- * We build FormData manually and omit Content-Type so the browser sets the boundary.
- */
-export async function uploadAttachment(
-  expenseId: number,
-  file: File
-): Promise<AttachmentOut> {
-  const API_BASE = import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8000';
-  const token = getToken();
-
-  const form = new FormData();
-  form.append('file', file);
-
-  const headers: Record<string, string> = {};
-  if (token) headers['Authorization'] = 'Bearer ' + token;
-
-  const response = await fetch(`${API_BASE}/api/v1/expenses/${expenseId}/attachments`, {
-    method: 'POST',
-    headers,
-    body: form,
-  });
-
-  if (!response.ok) {
-    let detail = 'Upload failed';
-    try {
-      const body = (await response.json()) as { detail?: string };
-      if (body.detail) detail = body.detail;
-    } catch {
-      // ignore
-    }
-    throw new Error(detail);
-  }
-
-  return response.json() as Promise<AttachmentOut>;
+export function submitExpense(id: number): Promise<AdminExpenseOut> {
+  return apiFetch<AdminExpenseOut>(`${BASE}/${id}/submit`, { method: 'POST' });
 }
 
 /** Returns the authenticated download URL (uses Bearer token via fetch, not a plain <a href>). */
@@ -140,7 +99,7 @@ export async function downloadAttachment(attachmentId: number): Promise<void> {
   document.body.appendChild(a);
   a.click();
   a.remove();
-  URL.revokeObjectURL(url);
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 // ── Admin-only calls ──────────────────────────────────────────────────────────
@@ -186,4 +145,41 @@ export function rejectExpense(id: number, reason: string): Promise<AdminExpenseO
 /** Full approval event log for an expense (admin only). */
 export function getApprovalHistory(id: number): Promise<ApprovalEventOut[]> {
   return apiFetch<ApprovalEventOut[]>(`${BASE}/${id}/approval-history`);
+}
+
+export function recordPayment(expenseId: number, payload: PaymentCreate): Promise<PaymentOut> {
+  return apiFetch<PaymentOut>(`${BASE}/${expenseId}/payments`, {
+    method: 'POST',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function listPayments(expenseId: number): Promise<PaymentOut[]> {
+  return apiFetch<PaymentOut[]>(`${BASE}/${expenseId}/payments`);
+}
+
+export async function downloadExpenseInvoice(expenseId: number): Promise<void> {
+  await downloadPdf(`${BASE}/${expenseId}/invoice/pdf`, `expense-invoice-${expenseId}.pdf`);
+}
+
+export async function downloadPaymentReceipt(expenseId: number, paymentId: number): Promise<void> {
+  await downloadPdf(`${BASE}/${expenseId}/payments/${paymentId}/receipt/pdf`, `payment-receipt-${paymentId}.pdf`);
+}
+
+async function downloadPdf(path: string, filename: string): Promise<void> {
+  const API_BASE = import.meta.env.VITE_API_BASE_URL ?? 'http://localhost:8000';
+  const token = getToken();
+  const response = await fetch(`${API_BASE}${path}`, {
+    headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+  });
+  if (!response.ok) throw new Error('Failed to download PDF');
+  const blob = await response.blob();
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
 }

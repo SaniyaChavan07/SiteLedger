@@ -110,7 +110,7 @@ export function SitesPage() {
         <ConfirmDialog
           open
           title='Deactivate site?'
-          message={`Deactivate ${selected.name}? Active assignments will end and historical records will remain available.`}
+          message={`Deactivate ${selected.name}? Historical expense records will remain available.`}
           confirmLabel={deactivating ? 'Deactivating...' : 'Deactivate'}
           confirmVariant='danger'
           loading={deactivating}

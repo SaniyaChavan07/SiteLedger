@@ -1,7 +1,7 @@
 ﻿from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import and_, select
+from sqlalchemy import and_, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
@@ -52,12 +52,24 @@ def create_supplier(
     admin: AdminUser,
     db: Annotated[Session, Depends(get_db)],
 ):
-    # Check for duplicate supplier name
-    existing = db.query(Supplier).filter(Supplier.name == payload.name).first()
+    # Case-insensitive duplicate check
+    normalized_name = " ".join(payload.name.split()).casefold()
+    existing = next(
+        (
+            supplier for supplier in db.query(Supplier).all()
+            if " ".join(supplier.name.split()).casefold() == normalized_name
+        ),
+        None,
+    )
     if existing:
-        raise HTTPException(status_code=409, detail="Supplier name already exists")
+        raise HTTPException(
+            status_code=409,
+            detail=f"A supplier named '{existing.name}' already exists",
+        )
 
-    supplier = Supplier(**payload.model_dump())
+    data = payload.model_dump()
+    data["name"] = " ".join(payload.name.split())
+    supplier = Supplier(**data)
     db.add(supplier)
     db.flush()  # get supplier.id before audit
     audit_service.log(

@@ -10,7 +10,6 @@ import './ManagementPage.css';
 
 type ModalState =
   | { open: false }
-  | { open: true; mode: 'create' }
   | { open: true; mode: 'edit'; supplier: SupplierOut };
 
 export function SuppliersPage() {
@@ -63,9 +62,6 @@ export function SuppliersPage() {
       <PageHeader
         title='Suppliers'
         subtitle='Manage supplier master data'
-        actions={
-          <Button onClick={() => setModal({ open: true, mode: 'create' })}>+ Add Supplier</Button>
-        }
       />
       {error && <ErrorBanner message={error} onRetry={reload} />}
       <div className='mgmt-section'>
@@ -92,8 +88,8 @@ export function SuppliersPage() {
       </div>
       {modal.open && (
         <SupplierFormModal
-          mode={modal.mode}
-          supplier={modal.mode === 'edit' ? modal.supplier : undefined}
+          mode='edit'
+          supplier={modal.supplier}
           onClose={() => setModal({ open: false })}
           onSuccess={() => { setModal({ open: false }); reload(); }}
         />

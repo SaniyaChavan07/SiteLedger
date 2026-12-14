@@ -1,8 +1,7 @@
 import { Navigate } from 'react-router-dom';
 import { useAuth } from '../auth';
 
-/** Wraps public-only pages like /login.
- *  Authenticated users are sent to their role dashboard immediately. */
+/** Wraps public-only pages like /login and sends admins to the dashboard. */
 export function RedirectIfAuth({ children }: { children: React.ReactNode }) {
   const { user, loading } = useAuth();
 
@@ -10,8 +9,7 @@ export function RedirectIfAuth({ children }: { children: React.ReactNode }) {
   if (loading) return null;
 
   if (user) {
-    const dest = user.role === 'ADMIN' ? '/admin' : '/operator';
-    return <Navigate to={dest} replace />;
+    return <Navigate to='/admin' replace />;
   }
 
   return <>{children}</>;

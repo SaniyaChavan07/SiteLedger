@@ -36,6 +36,7 @@ class ApprovalStatus(str, enum.Enum):
     RETURNED = "RETURNED"
     APPROVED = "APPROVED"
     REJECTED = "REJECTED"
+    RECORDED = "RECORDED"
 
 
 class Expense(Base):
@@ -86,6 +87,9 @@ class Expense(Base):
         String(50), unique=True, nullable=False, index=True
     )
     supplier_invoice_number: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    recipient_name: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    recipient_address: Mapped[str | None] = mapped_column(Text, nullable=True)
+    recipient_gstin: Mapped[str | None] = mapped_column(String(20), nullable=True)
     invoice_date: Mapped[date | None] = mapped_column(Date, nullable=True)
     notes: Mapped[str | None] = mapped_column(Text, nullable=True)
 

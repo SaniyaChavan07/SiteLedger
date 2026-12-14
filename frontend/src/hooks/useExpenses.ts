@@ -1,11 +1,11 @@
 import { useCallback } from 'react';
 import { listExpenses } from '../api/expenseApi';
-import type { OperatorExpenseOut } from '../types/expenses';
+import type { AdminExpenseOut } from '../types/expenses';
 import { useFetch } from './useFetch';
 import type { FetchState } from './useFetch';
 
-/** Lists the current user's expenses (operators) or all expenses (admin). */
-export function useExpenses(): FetchState<OperatorExpenseOut[]> {
+/** Lists all expenses for administrator tools. */
+export function useExpenses(): FetchState<AdminExpenseOut[]> {
   const fetcher = useCallback(() => listExpenses(), []);
-  return useFetch<OperatorExpenseOut[]>(fetcher);
+  return useFetch<AdminExpenseOut[]>(fetcher);
 }

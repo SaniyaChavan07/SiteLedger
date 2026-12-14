@@ -17,3 +17,4 @@ export type { Column } from './DataTable';
 export { Pagination } from './Pagination';
 export { TableFilters } from './TableFilters';
 export { ChartCard } from './ChartCard';
+export { BrandLogo } from './BrandLogo';

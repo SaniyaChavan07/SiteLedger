@@ -24,14 +24,12 @@ from sqlalchemy.orm import Session
 
 from app.models import (
     ApprovalStatus,
+    Budget,
     Expense,
     ExpenseCategory,
     Payment,
     Site,
-    SiteAssignment,
     Supplier,
-    User,
-    UserRole,
 )
 from app.schemas.dashboard import (
     AdminChartsOut,
@@ -106,23 +104,14 @@ def admin_kpi(db: Session, filters: DashboardFilters) -> dict:
     )
     inactive_sites: int = total_sites - active_sites
 
-    # ── Global: operators (users with SITE_OPERATOR role) ────────────────────
-    total_operators: int = (
-        db.query(func.count(User.id))
-        .filter(User.role == UserRole.SITE_OPERATOR)
-        .scalar() or 0
-    )
-    active_operators: int = (
-        db.query(func.count(User.id))
-        .filter(User.role == UserRole.SITE_OPERATOR, User.is_active.is_(True))
-        .scalar() or 0
-    )
-
     # ── Filtered: expense aggregates ─────────────────────────────────────────
     base_q = db.query(Expense)
     base_q = _apply_expense_filters(base_q, filters)
 
-    total_expenses: int = base_q.with_entities(func.count(Expense.id)).scalar() or 0
+    total_expenses_raw = base_q.with_entities(
+        func.coalesce(func.sum(Expense.total_amount), Decimal("0.00"))
+    ).scalar()
+    total_expenses = _safe_decimal(total_expenses_raw)
 
     pending_approval: int = (
         _apply_expense_filters(
@@ -160,20 +149,18 @@ def admin_kpi(db: Session, filters: DashboardFilters) -> dict:
     )
     total_paid = _safe_decimal(total_paid_raw)
 
-    total_outstanding = max(approved_total - total_paid, Decimal("0.00"))
+    total_outstanding = max(total_expenses - total_paid, Decimal("0.00"))
 
     return {
         "total_sites": total_sites,
         "active_sites": active_sites,
         "inactive_sites": inactive_sites,
-        "total_operators": total_operators,
-        "active_operators": active_operators,
         "total_expenses": total_expenses,
-        "pending_approval": pending_approval,
-        "approved_total": approved_total,
-        "rejected_count": rejected_count,
         "total_paid": total_paid,
         "total_outstanding": total_outstanding,
+        "pending_approval": 0,
+        "approved_total": Decimal("0.00"),
+        "rejected_count": 0,
     }
 
 
@@ -613,3 +600,238 @@ def operator_charts(
         category_distribution=category_distribution,
         submission_approval_trend=submission_approval_trend,
     )
+
+
+# ── Site financial cards ──────────────────────────────────────────────────────
+
+def site_financial_cards(db: Session) -> list[dict]:
+    """
+    Return per-site financial data for every site.
+
+    Each dict contains:
+    - site_id, site_name, site_code, budget
+    - total_expenses (SUM of all expense total_amounts for the site)
+    - total_paid (SUM of payments via expense join)
+    - outstanding = max(total_expenses - total_paid, 0)
+    - total_expense_records (COUNT of expense rows)
+    - budget_utilization = total_expenses / budget * 100 (0 if budget = 0)
+    - remaining_budget = budget - total_expenses
+    - is_over_budget = total_expenses > budget
+    - over_budget_amount = max(total_expenses - budget, 0)
+
+    All Decimal arithmetic; no float.
+    """
+    zero = Decimal("0.00")
+
+    # Aggregate expense totals per site.
+    expense_agg = (
+        db.query(
+            Expense.site_id.label("site_id"),
+            func.count(Expense.id).label("total_expense_records"),
+            func.coalesce(func.sum(Expense.total_amount), zero).label("total_expenses"),
+        )
+        .group_by(Expense.site_id)
+        .subquery()
+    )
+
+    # Aggregate payments per site via expense join.
+    payment_agg = (
+        db.query(
+            Expense.site_id.label("site_id"),
+            func.coalesce(func.sum(Payment.amount), zero).label("total_paid"),
+        )
+        .join(Expense, Expense.id == Payment.expense_id)
+        .group_by(Expense.site_id)
+        .subquery()
+    )
+
+    rows = (
+        db.query(
+            Site.id.label("site_id"),
+            Site.name.label("site_name"),
+            Site.site_code.label("site_code"),
+            Site.address.label("address"),
+            Site.client_name.label("client_name"),
+            Site.start_date.label("start_date"),
+            Site.expected_completion_date.label("expected_completion_date"),
+            Site.is_active.label("is_active"),
+            func.coalesce(Budget.approved_amount, Site.budget).label("budget"),
+            func.coalesce(expense_agg.c.total_expense_records, 0).label("total_expense_records"),
+            func.coalesce(expense_agg.c.total_expenses, zero).label("total_expenses"),
+            func.coalesce(payment_agg.c.total_paid, zero).label("total_paid"),
+        )
+        .outerjoin(expense_agg, expense_agg.c.site_id == Site.id)
+        .outerjoin(payment_agg, payment_agg.c.site_id == Site.id)
+        .outerjoin(Budget, Budget.site_id == Site.id)
+        .order_by(Site.id)
+        .all()
+    )
+
+    result = []
+    for row in rows:
+        budget = _safe_decimal(row.budget)
+        total_expenses = _safe_decimal(row.total_expenses)
+        total_paid = _safe_decimal(row.total_paid)
+        outstanding = max(total_expenses - total_paid, zero)
+        budget_utilization = (
+            (total_expenses / budget * Decimal("100")).quantize(Decimal("0.01"))
+            if budget > zero
+            else zero
+        )
+        remaining_budget = budget - total_expenses
+        is_over_budget = total_expenses > budget
+        over_budget_amount = max(total_expenses - budget, zero)
+        result.append(
+            {
+                "site_id": row.site_id,
+                "site_name": row.site_name,
+                "site_code": row.site_code,
+                "address": row.address,
+                "client_name": row.client_name,
+                "start_date": row.start_date,
+                "expected_completion_date": row.expected_completion_date,
+                "is_active": row.is_active,
+                "budget": budget,
+                "total_expenses": total_expenses,
+                "total_paid": total_paid,
+                "outstanding": outstanding,
+                "total_expense_records": int(row.total_expense_records or 0),
+                "budget_utilization": budget_utilization,
+                "remaining_budget": remaining_budget,
+                "is_over_budget": is_over_budget,
+                "over_budget_amount": over_budget_amount,
+            }
+        )
+    return result
+
+
+# ── Recent expenses ───────────────────────────────────────────────────────────
+
+def recent_expenses(db: Session, limit: int = 10) -> list[dict]:
+    """
+    Return the last N expenses with site name, supplier name, and payment summary.
+
+    Each dict contains:
+    - expense_id, expense_number, site_id, site_name, supplier_id, supplier_name
+    - total_amount, approval_status, created_at
+    - total_paid (SUM of Payment.amount for this expense)
+    - outstanding = max(total_amount - total_paid, 0)
+
+    All Decimal arithmetic; no float.
+    """
+    zero = Decimal("0.00")
+
+    # Correlated subquery: total paid per expense.
+    paid_subq = (
+        db.query(func.coalesce(func.sum(Payment.amount), zero))
+        .filter(Payment.expense_id == Expense.id)
+        .correlate(Expense)
+        .scalar_subquery()
+    )
+
+    rows = (
+        db.query(
+            Expense.id.label("expense_id"),
+            Expense.expense_number.label("expense_number"),
+            Expense.site_id.label("site_id"),
+            Site.name.label("site_name"),
+            Expense.supplier_id.label("supplier_id"),
+            Supplier.name.label("supplier_name"),
+            Expense.total_amount.label("total_amount"),
+            Expense.approval_status.label("approval_status"),
+            Expense.created_at.label("created_at"),
+            paid_subq.label("total_paid"),
+        )
+        .join(Site, Site.id == Expense.site_id)
+        .join(Supplier, Supplier.id == Expense.supplier_id)
+        .order_by(Expense.created_at.desc())
+        .limit(limit)
+        .all()
+    )
+
+    result = []
+    for row in rows:
+        total_amount = _safe_decimal(row.total_amount)
+        total_paid = _safe_decimal(row.total_paid)
+        outstanding = max(total_amount - total_paid, zero)
+        result.append(
+            {
+                "expense_id": row.expense_id,
+                "expense_number": row.expense_number,
+                "site_id": row.site_id,
+                "site_name": row.site_name,
+                "supplier_id": row.supplier_id,
+                "supplier_name": row.supplier_name,
+                "total_amount": total_amount,
+                "approval_status": (
+                    row.approval_status.value
+                    if hasattr(row.approval_status, "value")
+                    else str(row.approval_status)
+                ),
+                "created_at": row.created_at,
+                "total_paid": total_paid,
+                "outstanding": outstanding,
+            }
+        )
+    return result
+
+
+# ── Recent payments ───────────────────────────────────────────────────────────
+
+def recent_payments(db: Session, limit: int = 10) -> list[dict]:
+    """
+    Return the last N payments with related expense, site, and supplier info.
+
+    Each dict contains:
+    - payment_id, payment_date, amount, payment_mode, reference_number
+    - expense_id, expense_number, expense_total_amount
+    - site_id, site_name, supplier_id, supplier_name
+
+    All Decimal arithmetic; no float.
+    """
+    rows = (
+        db.query(
+            Payment.id.label("payment_id"),
+            Payment.payment_date.label("payment_date"),
+            Payment.amount.label("amount"),
+            Payment.payment_mode.label("payment_mode"),
+            Payment.reference_number.label("reference_number"),
+            Expense.id.label("expense_id"),
+            Expense.expense_number.label("expense_number"),
+            Expense.total_amount.label("expense_total_amount"),
+            Site.id.label("site_id"),
+            Site.name.label("site_name"),
+            Supplier.id.label("supplier_id"),
+            Supplier.name.label("supplier_name"),
+        )
+        .join(Expense, Expense.id == Payment.expense_id)
+        .join(Site, Site.id == Expense.site_id)
+        .join(Supplier, Supplier.id == Expense.supplier_id)
+        .order_by(Payment.payment_date.desc(), Payment.id.desc())
+        .limit(limit)
+        .all()
+    )
+
+    result = []
+    for row in rows:
+        result.append(
+            {
+                "payment_id": row.payment_id,
+                "payment_date": row.payment_date,
+                "amount": _safe_decimal(row.amount),
+                "payment_mode": (
+                    row.payment_mode.value
+                    if hasattr(row.payment_mode, "value")
+                    else str(row.payment_mode)
+                ),
+                "reference_number": row.reference_number,
+                "expense_id": row.expense_id,
+                "expense_number": row.expense_number,
+                "expense_total_amount": _safe_decimal(row.expense_total_amount),
+                "site_id": row.site_id,
+                "site_name": row.site_name,
+                "supplier_id": row.supplier_id,
+                "supplier_name": row.supplier_name,
+            }
+        )
+    return result
