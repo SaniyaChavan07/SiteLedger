@@ -5,3 +5,5 @@ export { SitesPage } from './SitesPage';
 export { SiteDetailPage } from './SiteDetailPage';
 export { CategoriesPage } from './CategoriesPage';
 export { ReportsPage } from './ReportsPage';
+export { SiteTypeFormModal } from './SiteTypeFormModal';
+export { SuppliersPage } from './SuppliersPage';

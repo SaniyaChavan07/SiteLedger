@@ -20,3 +20,14 @@ export function createCategory(payload: CategoryCreate): Promise<CategoryOut> {
     body: JSON.stringify(payload),
   });
 }
+
+export function updateCategory(categoryId: number, payload: CategoryCreate): Promise<CategoryOut> {
+  return apiFetch<CategoryOut>('/api/v1/expense-categories/' + categoryId, {
+    method: 'PATCH',
+    body: JSON.stringify(payload),
+  });
+}
+
+export function deleteCategory(categoryId: number): Promise<void> {
+  return apiFetch<void>('/api/v1/expense-categories/' + categoryId, { method: 'DELETE' });
+}

@@ -1,10 +1,3 @@
-"""
-Central brand configuration for Shree Jay Ganesh Enterprises.
-
-Import BRAND wherever company identity is needed (PDF headers, email templates, etc.).
-Updating values here propagates everywhere — do not duplicate these strings inline.
-"""
-
 BRAND: dict = {
     "name": "Shree Jay Ganesh Enterprises",
     "address": "A/P-AWASARI BK TAL-AMBEGAON DIST-PUNE",

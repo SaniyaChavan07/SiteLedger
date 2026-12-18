@@ -10,6 +10,7 @@ import {
   SiteDetailPage,
   SitesPage,
   ReportsPage,
+  SuppliersPage,
 } from './pages';
 import './App.css';
 
@@ -36,6 +37,7 @@ export default function App() {
                 <Route index element={<AdminDashboardPage />} />
                 <Route path='sites'                 element={<SitesPage />} />
                 <Route path='sites/:siteId'          element={<SiteDetailPage />} />
+                <Route path='suppliers'              element={<SuppliersPage />} />
                 <Route path='reports'               element={<ReportsPage />} />
                 <Route path='settings/categories'   element={<CategoriesPage />} />
               </Route>

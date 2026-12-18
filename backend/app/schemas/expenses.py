@@ -153,6 +153,8 @@ class AdminExpenseOut(_ExpenseBase):
     total_paid: Decimal = Decimal("0.00")
     outstanding: Decimal = Decimal("0.00")
     payment_status: str = "NOT_PAID"
+    supplier_name: str | None = None
+    category_name: str | None = None
 
 
 # Backwards-compatible alias used by existing expense router

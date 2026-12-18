@@ -27,3 +27,7 @@ export function updateSupplier(supplierId: number, payload: SupplierUpdate): Pro
     body: JSON.stringify(payload),
   });
 }
+
+export function deleteSupplier(supplierId: number): Promise<void> {
+  return apiFetch<void>('/api/v1/suppliers/' + supplierId, { method: 'DELETE' });
+}

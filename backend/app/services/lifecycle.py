@@ -15,7 +15,6 @@ side effects for the same logical action.
 """
 
 from datetime import datetime, timezone
-
 from fastapi import HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session

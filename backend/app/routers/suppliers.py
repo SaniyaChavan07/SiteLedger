@@ -121,6 +121,29 @@ def list_suppliers(
     )
 
 
+@router.delete("/suppliers/{supplier_id}", status_code=204)
+def delete_supplier(
+    supplier_id: int,
+    _admin: AdminUser,
+    db: Annotated[Session, Depends(get_db)],
+):
+    _ = _admin
+    supplier = db.get(Supplier, supplier_id)
+    if supplier is None:
+        raise HTTPException(status_code=404, detail="Supplier not found")
+
+    from app.models import Expense as _Expense
+    expense_count = db.query(func.count(_Expense.id)).filter(_Expense.supplier_id == supplier_id).scalar() or 0
+    if expense_count > 0:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Cannot delete: this supplier is referenced by {expense_count} expense(s). Deactivate instead.",
+        )
+
+    db.delete(supplier)
+    db.commit()
+
+
 @router.patch("/suppliers/{supplier_id}", response_model=SupplierOut)
 def update_supplier(
     supplier_id: int,
@@ -149,6 +172,59 @@ def update_supplier(
     db.commit()
     db.refresh(supplier)
     return supplier
+
+
+@router.delete("/expense-categories/{category_id}", status_code=204)
+def delete_category(
+    category_id: int,
+    _admin: AdminUser,
+    db: Annotated[Session, Depends(get_db)],
+):
+    _ = _admin
+    category = db.get(ExpenseCategory, category_id)
+    if category is None:
+        raise HTTPException(status_code=404, detail="Category not found")
+
+    from app.models import Expense as _Expense
+    expense_count = db.query(func.count(_Expense.id)).filter(_Expense.category_id == category_id).scalar() or 0
+    if expense_count > 0:
+        raise HTTPException(
+            status_code=409,
+            detail=f"Cannot delete: this category is used by {expense_count} expense(s). Deactivate instead.",
+        )
+
+    db.delete(category)
+    db.commit()
+
+
+@router.patch("/expense-categories/{category_id}", response_model=CategoryOut)
+def update_category(
+    category_id: int,
+    payload: CategoryCreate,
+    _admin: AdminUser,
+    db: Annotated[Session, Depends(get_db)],
+):
+    _ = _admin
+    category = db.get(ExpenseCategory, category_id)
+    if category is None:
+        raise HTTPException(status_code=404, detail="Category not found")
+
+    if payload.site_type_id is not None:
+        site_type = db.get(SiteType, payload.site_type_id)
+        if site_type is None or not site_type.is_active:
+            raise HTTPException(status_code=400, detail=f"Invalid or inactive site type id: {payload.site_type_id}")
+
+    try:
+        category.name = payload.name.strip()
+        if payload.description is not None:
+            category.description = payload.description.strip() or None
+        category.site_type_id = payload.site_type_id
+        db.commit()
+        db.refresh(category)
+        return category
+    except IntegrityError:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="A category with this name already exists for the given site type")
 
 
 @router.post(

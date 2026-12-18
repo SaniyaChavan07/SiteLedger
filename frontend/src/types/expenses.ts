@@ -95,6 +95,8 @@ export interface AdminExpenseOut extends ExpenseBase {
   total_paid: string;
   outstanding: string;
   payment_status: string;
+  supplier_name?: string | null;
+  category_name?: string | null;
 }
 
 // ── Payments ──────────────────────────────────────────────────────────────────

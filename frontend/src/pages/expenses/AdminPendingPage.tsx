@@ -25,7 +25,7 @@ export function AdminPendingPage() {
   const columns: Column<AdminExpenseOut>[] = [
     {
       key: 'num',
-      header: 'Expense #',
+      header: 'Expense',
       render: (r) => (
         <code style={{ fontSize: 'var(--text-xs)', fontFamily: 'var(--font-mono)' }}>
           {r.expense_number}

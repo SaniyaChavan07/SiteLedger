@@ -10,6 +10,7 @@ export interface SiteOut {
   site_code: string;
   address: string | null;
   site_type_id: number;
+  site_type_name?: string | null;
   budget: string;
   is_active: boolean;
   created_at: string;
@@ -201,11 +202,12 @@ export const SITE_TYPES: { id: number; name: string }[] = [
 
 export function formatINR(value: string | number): string {
   const parsed = Number(value);
-  if (isNaN(parsed)) return '₹0.00';
+  if (isNaN(parsed)) return '₹0';
   return new Intl.NumberFormat('en-IN', {
     style: 'currency',
     currency: 'INR',
-    minimumFractionDigits: 2,
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 0,
   }).format(parsed);
 }
 

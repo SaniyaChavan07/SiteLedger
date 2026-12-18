@@ -20,6 +20,7 @@ from app.models import (
     Site,
     SiteType,
     Supplier,
+    ExpenseCategory,
     UserRole,
 )
 from app.schemas.expenses import AdminExpenseOut, OperatorExpenseOut
@@ -44,6 +45,14 @@ from app.services.pagination import (
 )
 
 router = APIRouter(prefix="/api/v1/sites", tags=["Sites"])
+
+
+def _site_out(site: Site) -> SiteOut:
+    """Serialize a Site ORM object, populating site_type_name from the relationship."""
+    out = SiteOut.model_validate(site)
+    if site.site_type is not None:
+        out.site_type_name = site.site_type.name
+    return out
 
 
 def _get_sort_spec(
@@ -112,7 +121,7 @@ def create_site(
     )
     db.commit()
     db.refresh(site)
-    return site
+    return _site_out(site)
 
 
 _SITE_SORT_ALLOWLIST: dict = {
@@ -157,7 +166,7 @@ def list_sites(
 def get_site(
     site: Annotated[Site, Depends(check_site_access)],
 ):
-    return site
+    return _site_out(site)
 
 
 @router.patch("/{site_id}", response_model=SiteOut)
@@ -227,7 +236,7 @@ def update_site(
     )
     db.commit()
     db.refresh(site)
-    return site
+    return _site_out(site)
 
 
 @router.patch("/{site_id}/deactivate", response_model=SiteOut)
@@ -237,6 +246,92 @@ def deactivate_site(
     db: Annotated[Session, Depends(get_db)],
 ):
     return lifecycle.deactivate_site(db, site_id=site_id, admin=admin)
+
+
+@router.patch("/{site_id}/activate", response_model=SiteOut)
+def activate_site(
+    site_id: int,
+    admin: AdminUser,
+    db: Annotated[Session, Depends(get_db)],
+):
+    site = db.get(Site, site_id)
+    if site is None:
+        raise HTTPException(status_code=404, detail="Site not found")
+    if site.is_active:
+        raise HTTPException(status_code=400, detail="Site is already active")
+    site.is_active = True
+    audit_service.log(
+        db,
+        actor_user_id=admin.id,
+        action=audit_service.SITE_UPDATED,
+        entity_type="site",
+        entity_id=site.id,
+        description=f"Site '{site.name}' reactivated",
+        metadata={"site_id": site.id},
+    )
+    db.commit()
+    db.refresh(site)
+    return _site_out(site)
+
+
+@router.delete("/{site_id}", status_code=204)
+def delete_site(
+    site_id: int,
+    admin: AdminUser,
+    db: Annotated[Session, Depends(get_db)],
+):
+    from app.models import Budget, ExpenseApprovalEvent, Payment, SiteAssignment
+
+    site = db.get(Site, site_id)
+    if site is None:
+        raise HTTPException(status_code=404, detail="Site not found")
+
+    site_name = site.name
+    site_code = site.site_code
+
+    # Get all expense IDs for this site
+    expense_ids = list(db.scalars(
+        select(Expense.id).where(Expense.site_id == site_id)
+    ).all())
+
+    if expense_ids:
+        # Must delete payments before expenses (RESTRICT FK)
+        db.query(Payment).filter(
+            Payment.expense_id.in_(expense_ids)
+        ).delete(synchronize_session=False)
+
+        # Must delete approval events before expenses (RESTRICT FK)
+        db.query(ExpenseApprovalEvent).filter(
+            ExpenseApprovalEvent.expense_id.in_(expense_ids)
+        ).delete(synchronize_session=False)
+
+        # Delete expenses — items and attachments cascade automatically
+        db.query(Expense).filter(
+            Expense.site_id == site_id
+        ).delete(synchronize_session=False)
+
+    # Delete budgets (RESTRICT FK on site_id)
+    db.query(Budget).filter(
+        Budget.site_id == site_id
+    ).delete(synchronize_session=False)
+
+    # Delete site assignments (RESTRICT FK on site_id)
+    db.query(SiteAssignment).filter(
+        SiteAssignment.site_id == site_id
+    ).delete(synchronize_session=False)
+
+    audit_service.log(
+        db,
+        actor_user_id=admin.id,
+        action=audit_service.SITE_UPDATED,
+        entity_type="site",
+        entity_id=site_id,
+        description=f"Site '{site_name}' ({site_code}) permanently deleted",
+        metadata={"site_id": site_id, "site_code": site_code},
+    )
+
+    db.delete(site)
+    db.commit()
 
 
 @router.get("/{site_id}/summary", response_model=SiteSummaryOut)
@@ -453,6 +548,11 @@ def _admin_expense_out(expense: Expense, db: Session) -> AdminExpenseOut:
     data.total_paid = total_paid
     data.outstanding = outstanding
     data.payment_status = derive_payment_status(total_paid, expense.total_amount)
+    # Include supplier name for display in payment history
+    supplier = db.get(Supplier, expense.supplier_id)
+    data.supplier_name = supplier.name if supplier else None
+    category = db.get(ExpenseCategory, expense.category_id)
+    data.category_name = category.name if category else None
     return data
 
 

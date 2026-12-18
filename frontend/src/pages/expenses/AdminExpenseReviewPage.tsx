@@ -24,9 +24,7 @@ import {
   PageHeader,
   PaymentBadge,
   Spinner,
-  StatusBadge,
 } from '../../components';
-import type { ExpenseStatus } from '../../components';
 import {
   getAdminExpense,
   approveExpense,
@@ -387,7 +385,14 @@ export function AdminExpenseReviewPage() {
         <div className='detail-section'>
           <div className='detail-section__header'>
             <span className='detail-section__title'>Overview</span>
-            <StatusBadge status={expense.approval_status as ExpenseStatus} />
+            <span style={{
+              display: 'inline-block', padding: '2px 10px',
+              borderRadius: 'var(--radius-full)', fontSize: 'var(--text-xs)',
+              fontWeight: 'var(--fw-semibold)', textTransform: 'uppercase',
+              background: 'var(--color-draft-bg)', color: 'var(--color-draft)',
+            }}>
+              {expense.approval_status}
+            </span>
           </div>
           <div className='detail-section__body'>
             <div className='expense-detail__meta-grid'>

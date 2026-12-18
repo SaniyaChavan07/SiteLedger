@@ -28,7 +28,9 @@ export function Sidebar({ navItems, open, onClose }: SidebarProps) {
       )}
 
       <aside className={['sidebar', open ? 'sidebar--open' : ''].filter(Boolean).join(' ')}>
-        <BrandLogo size="sm" showText={true} />
+        <div className='sidebar__brand'>
+          <BrandLogo size="sm" showText={true} />
+        </div>
 
         <nav className='sidebar__nav' aria-label='Main navigation'>
           <ul>

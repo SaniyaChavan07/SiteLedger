@@ -3,7 +3,6 @@ import { useNavigate, useParams } from 'react-router-dom';
 import {
   Button,
   Card,
-  ConfirmDialog,
   DataTable,
   ErrorBanner,
   PageHeader,
@@ -12,17 +11,28 @@ import {
   StatCard,
 } from '../components';
 import type { Column } from '../components';
-import { getSite, getSiteFinancialSummary, listSiteExpenses, deactivateSite } from '../api/siteApi';
-import { listPayments, downloadExpenseInvoice, downloadPaymentReceipt } from '../api/expenseApi';
+import { getSite, getSiteFinancialSummary, listSiteExpenses, deactivateSite, activateSite } from '../api/siteApi';
+import { listPayments, downloadExpenseInvoice, downloadPaymentReceipt, updateExpense } from '../api/expenseApi';
+import { getBudget, createBudget, updateBudget } from '../api/budgetApi';
+import { useSiteTypes } from '../hooks/useSiteTypes';
 import type { SiteOut, SiteFinancialSummaryOut } from '../types/models';
 import type { AdminExpenseOut, PaymentOut } from '../types/expenses';
-import { formatDate, formatINR } from '../types/models';
-import { formatCurrency } from '../utils/currency';
+import { formatINR } from '../types/models';
 import { SiteFormModal } from './SiteFormModal';
 import { AddExpenseModal } from './expenses/AddExpenseModal';
 import { RecordPaymentModal } from './expenses/RecordPaymentModal';
 import './ManagementPage.css';
 import './SiteDetailPage.css';
+
+function formatDisplayDate(dateStr: string | null | undefined): string {
+  if (!dateStr) return '-';
+  try {
+    const d = new Date(`${dateStr}T00:00:00`);
+    return d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' }).replace(/ /g, '-');
+  } catch {
+    return dateStr;
+  }
+}
 
 export function SiteDetailPage() {
   const { siteId } = useParams<{ siteId: string }>();
@@ -44,10 +54,32 @@ export function SiteDetailPage() {
   const loadRef = useRef(0);
 
   const [editSiteOpen, setEditSiteOpen] = useState(false);
-  const [deactivateOpen, setDeactivateOpen] = useState(false);
-  const [deactivating, setDeactivating] = useState(false);
+  const [toggleConfirmOpen, setToggleConfirmOpen] = useState(false);
+  const [toggling, setToggling] = useState(false);
   const [addExpenseOpen, setAddExpenseOpen] = useState(false);
   const [paymentExpense, setPaymentExpense] = useState<AdminExpenseOut | null>(null);
+
+  // Edit Budget state
+  const [editBudgetOpen, setEditBudgetOpen] = useState(false);
+  const [budgetInput, setBudgetInput] = useState('');
+  const [budgetError, setBudgetError] = useState('');
+  const [savingBudget, setSavingBudget] = useState(false);
+  const [budgetSuccess, setBudgetSuccess] = useState('');
+
+  // Edit Expense state
+  const [editExpense, setEditExpense] = useState<AdminExpenseOut | null>(null);
+  const [editExpenseError, setEditExpenseError] = useState('');
+  const [savingExpense, setSavingExpense] = useState(false);
+
+  const { data: siteTypes } = useSiteTypes();
+
+  function getSiteTypeName(id: number): string {
+    if (siteTypes) {
+      const found = siteTypes.find((t) => t.id === id);
+      if (found) return found.name;
+    }
+    return 'Type ' + id;
+  }
 
   const loadAll = useCallback(async () => {
     const id = ++loadRef.current;
@@ -91,41 +123,110 @@ export function SiteDetailPage() {
     }
   }
 
-  async function handleDeactivate() {
-    setDeactivating(true);
+  async function handleToggleActive() {
+    if (!site) return;
+    setToggling(true);
     try {
-      await deactivateSite(numericId);
-      setDeactivateOpen(false);
-      navigate('/admin/sites');
+      if (site.is_active) {
+        await deactivateSite(numericId);
+      } else {
+        await activateSite(numericId);
+      }
+      setToggleConfirmOpen(false);
+      await loadAll();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Deactivation failed');
-      setDeactivateOpen(false);
+      setError(err instanceof Error ? err.message : 'Action failed');
+      setToggleConfirmOpen(false);
     } finally {
-      setDeactivating(false);
+      setToggling(false);
+    }
+  }
+
+  async function handleSaveBudget() {
+    setBudgetError('');
+    setBudgetSuccess('');
+    const val = Number(budgetInput);
+    if (!budgetInput.trim() || isNaN(val) || val < 0) {
+      setBudgetError('Enter a valid non-negative amount');
+      return;
+    }
+    setSavingBudget(true);
+    try {
+      const existing = await getBudget(numericId);
+      if (existing) {
+        await updateBudget(numericId, { approved_amount: String(val) });
+      } else {
+        await createBudget(numericId, { approved_amount: String(val) });
+      }
+      setBudgetSuccess('Budget updated successfully');
+      setEditBudgetOpen(false);
+      await loadAll();
+    } catch (err) {
+      setBudgetError(err instanceof Error ? err.message : 'Failed to save budget');
+    } finally {
+      setSavingBudget(false);
+    }
+  }
+
+  function openEditBudget() {
+    setBudgetInput(financial ? String(Number(financial.budget)) : '0');
+    setBudgetError('');
+    setBudgetSuccess('');
+    setEditBudgetOpen(true);
+  }
+
+  function canEditExpense(expense: AdminExpenseOut): boolean {
+    return expense.payment_status !== 'PAID';
+  }
+
+  async function handleSaveExpense(expense: AdminExpenseOut, newItems: { item_name: string; unit: string; quantity: string; unit_price: string }[]) {
+    setEditExpenseError('');
+    setSavingExpense(true);
+    try {
+      await updateExpense(expense.id, { items: newItems });
+      setEditExpense(null);
+      await loadAll();
+    } catch (err) {
+      setEditExpenseError(err instanceof Error ? err.message : 'Failed to update expense');
+    } finally {
+      setSavingExpense(false);
     }
   }
 
   const expenseColumns: Column<AdminExpenseOut>[] = [
     { key: 'number', header: 'Expense #', render: (r) => <code style={{ fontSize: '0.8rem' }}>{r.expense_number}</code> },
-    { key: 'date', header: 'Date', render: (r) => formatDate(r.created_at) },
-    { key: 'amount', header: 'Amount', render: (r) => formatCurrency(r.total_amount) },
-    { key: 'paid', header: 'Paid', render: (r) => formatCurrency(r.total_paid) },
-    { key: 'outstanding', header: 'Outstanding', render: (r) => (
-      <span style={{ color: Number(r.outstanding) > 0 ? 'var(--color-rejected)' : 'var(--color-approved)' }}>
-        {formatCurrency(r.outstanding)}
-      </span>
-    )},
-    { key: 'status', header: 'Payment', render: (r) => (
-      <span className={`payment-status payment-status--${r.payment_status.toLowerCase()}`}>
-        {r.payment_status.replace('_', ' ')}
-      </span>
-    )},
+    { key: 'date', header: 'Date', render: (r) => formatDisplayDate(r.invoice_date ?? r.created_at.slice(0, 10)) },
+    { key: 'supplier', header: 'Supplier', render: (r) => r.supplier_name ?? '—' },
+    { key: 'category', header: 'Category', render: (r) => r.category_name ?? '—' },
+    { key: 'amount', header: 'Amount', render: (r) => formatINR(r.total_amount) },
+    { key: 'paid', header: 'Paid', render: (r) => formatINR(r.total_paid) },
+    
+    {
+      key: 'status', header: 'Payment', render: (r) => (
+        <span className={`payment-status payment-status--${r.payment_status.toLowerCase()}`}>
+          {r.payment_status.replace('_', ' ')}
+        </span>
+      ),
+    },
     {
       key: 'actions',
       header: 'Actions',
       render: (r) => (
         <div style={{ display: 'flex', gap: 4, flexWrap: 'wrap' }}>
-          <Button size='sm' variant='secondary' onClick={() => setPaymentExpense(r)}>Pay</Button>
+          <Button
+            size='sm'
+            variant='secondary'
+            onClick={() => setPaymentExpense(r)}
+            disabled={r.payment_status === 'PAID'}
+            title={r.payment_status === 'PAID' ? 'Fully paid' : 'Record payment'}
+          >
+            Pay
+          </Button>
+          {canEditExpense(r) ? (
+            <Button size='sm' variant='ghost' onClick={() => { setEditExpense(r); setEditExpenseError(''); }}>Edit</Button>
+          ) : (
+            <Button size='sm' variant='ghost' disabled title='Fully paid expenses cannot be edited'>Edit</Button>
+          )}
           <Button size='sm' variant='ghost' onClick={() => void downloadExpenseInvoice(r.id)}>Invoice</Button>
           <Button size='sm' variant='ghost' onClick={() => void togglePayments(r)}>
             {expandedExpenseId === r.id ? 'Hide' : 'Payments'}
@@ -144,6 +245,10 @@ export function SiteDetailPage() {
 
   const budget = Number(financial?.budget ?? 0);
   const utilization = Number(financial?.budget_utilization ?? 0);
+  const isOverBudget = financial?.is_over_budget ?? false;
+
+  const addressParts = [site?.address, site?.city, site?.state, site?.pin_code].filter(Boolean);
+  const fullAddress = addressParts.join(', ') || '-';
 
   return (
     <div className='mgmt-page'>
@@ -152,39 +257,63 @@ export function SiteDetailPage() {
         subtitle={`${site?.site_code ?? ''} · ${site?.is_active ? 'Active' : 'Inactive'}`}
         actions={
           <>
+            <Button variant='ghost' onClick={() => navigate(-1)}>← Back</Button>
             <Button variant='secondary' onClick={() => setEditSiteOpen(true)}>Edit Site</Button>
-            <Button variant='danger' onClick={() => setDeactivateOpen(true)} disabled={!site?.is_active}>
-              Deactivate
+            <Button
+              variant={site?.is_active ? 'danger' : 'primary'}
+              onClick={() => setToggleConfirmOpen(true)}
+            >
+              {site?.is_active ? 'Deactivate' : 'Activate'}
             </Button>
           </>
         }
       />
 
       {error && <ErrorBanner message={error} />}
+      {budgetSuccess && (
+        <div style={{ background: 'var(--color-approved-bg)', color: 'var(--color-approved)', padding: 'var(--space-3) var(--space-5)', borderRadius: 'var(--radius-md)', marginBottom: 'var(--space-4)', fontSize: 'var(--text-sm)' }}>
+          {budgetSuccess}
+        </div>
+      )}
 
       {/* Site Information */}
       <Card>
         <div className='site-info-grid'>
-          <div className='site-info-item'><span>Site Code</span><strong>{site?.site_code}</strong></div>
-          <div className='site-info-item'><span>Site Type</span><strong>{site?.site_type_id}</strong></div>
-          <div className='site-info-item'><span>Status</span>
+          <div className='site-info-item'>
+            <span>Site Code</span>
+            <strong>{site?.site_code}</strong>
+          </div>
+          <div className='site-info-item'>
+            <span>Site Type</span>
+            <strong>{site ? getSiteTypeName(site.site_type_id) : '-'}</strong>
+          </div>
+          <div className='site-info-item'>
+            <span>Status</span>
             <strong className={site?.is_active ? 'text-active' : 'text-inactive'}>
               {site?.is_active ? 'Active' : 'Inactive'}
             </strong>
           </div>
-          <div className='site-info-item'><span>Client / Owner</span><strong>{site?.client_name ?? '—'}</strong></div>
-          <div className='site-info-item'><span>Address</span><strong>{site?.address ?? '—'}</strong></div>
-          <div className='site-info-item'><span>City</span><strong>{site?.city ?? '—'}</strong></div>
-          <div className='site-info-item'><span>State</span><strong>{site?.state ?? '—'}</strong></div>
-          <div className='site-info-item'><span>PIN Code</span><strong>{site?.pin_code ?? '—'}</strong></div>
-          <div className='site-info-item'><span>Start Date</span>
-            <strong>{site?.start_date ? new Date(`${site.start_date}T00:00:00`).toLocaleDateString('en-IN') : '—'}</strong>
+          <div className='site-info-item'>
+            <span>Client / Owner</span>
+            <strong>{site?.client_name ?? '-'}</strong>
           </div>
-          <div className='site-info-item'><span>Expected Completion</span>
-            <strong>{site?.expected_completion_date ? new Date(`${site.expected_completion_date}T00:00:00`).toLocaleDateString('en-IN') : '—'}</strong>
+          <div className='site-info-item'>
+            <span>Address</span>
+            <strong>{fullAddress}</strong>
+          </div>
+          <div className='site-info-item'>
+            <span>Start Date</span>
+            <strong>{formatDisplayDate(site?.start_date)}</strong>
+          </div>
+          <div className='site-info-item'>
+            <span>Expected Completion</span>
+            <strong>{formatDisplayDate(site?.expected_completion_date)}</strong>
           </div>
           {site?.description && (
-            <div className='site-info-item site-info-item--full'><span>Description</span><strong>{site.description}</strong></div>
+            <div className='site-info-item'>
+              <span>Description</span>
+              <strong>{site.description}</strong>
+            </div>
           )}
         </div>
       </Card>
@@ -192,36 +321,50 @@ export function SiteDetailPage() {
       {/* Financial Overview */}
       {financial && (
         <div>
-          <h3 style={{ marginBottom: 'var(--space-4)', fontSize: 'var(--text-base)', fontWeight: 'var(--fw-semibold)' }}>
-            Financial Overview
-          </h3>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 'var(--space-3)', marginBottom: 'var(--space-4)' }}>
+            <h3 className='section-heading' style={{ margin: 0 }}>Financial Overview</h3>
+            <Button size='sm' variant='secondary' onClick={openEditBudget}>Edit Budget</Button>
+          </div>
           <div className='mgmt-stats'>
             <StatCard label='Site Budget' value={formatINR(financial.budget)} />
-            <StatCard label='Total Expenses' value={formatCurrency(financial.total_expenses)} />
-            <StatCard label='Total Paid' value={formatCurrency(financial.total_paid)} accent='success' />
-            <StatCard label='Outstanding' value={formatCurrency(financial.outstanding)} accent={Number(financial.outstanding) > 0 ? 'danger' : 'default'} />
-            <StatCard label='Remaining Budget' value={formatCurrency(financial.remaining_budget)} accent={financial.is_over_budget ? 'danger' : 'default'} />
-            <StatCard label='Expense Count' value={financial.total_expense_records} />
+            <StatCard label='Total Expenses' value={formatINR(financial.total_expenses)} />
+            <StatCard label='Total Paid' value={formatINR(financial.total_paid)} accent='success'/>
+            <StatCard
+              label='Outstanding'
+              value={formatINR(financial.outstanding)}
+              accent={Number(financial.outstanding) > 0 ? 'danger' : 'default'}
+            />
+            {isOverBudget ? (
+              <StatCard
+                label='Over Budget By'
+                value={formatINR(financial.over_budget_amount)}
+                accent='danger'
+              />
+            ) : (
+              <StatCard
+                label='Remaining Budget'
+                value={formatINR(financial.remaining_budget)}
+                accent='default'
+              />
+            )}
           </div>
 
           {budget > 0 && (
-            <div style={{ marginTop: 'var(--space-4)' }}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 6, fontSize: 'var(--text-xs)', color: 'var(--color-text-secondary)' }}>
+            <div className='budget-section'>
+              <div className='budget-section__labels'>
                 <span>Budget Utilization</span>
-                <span>{utilization.toFixed(1)}%</span>
+                <span>{Math.round(utilization)}%</span>
               </div>
               <div className='budget-bar'>
-                <span style={{ width: `${Math.min(utilization, 100)}%`, background: financial.is_over_budget ? 'var(--color-rejected)' : '#11b99a' }} />
+                <span style={{
+                  width: `${Math.min(utilization, 100)}%`,
+                  background: isOverBudget ? 'var(--color-rejected)' : '#11b99a',
+                }} />
               </div>
-              <div style={{ display: 'flex', justifyContent: 'space-between', marginTop: 4, fontSize: 'var(--text-xs)', color: 'var(--color-text-muted)' }}>
-                <span>{formatCurrency(financial.total_expenses)} spent</span>
+              <div className='budget-section__sub'>
+                <span>{formatINR(financial.total_expenses)} spent</span>
                 <span>{formatINR(financial.budget)} budget</span>
               </div>
-              {financial.is_over_budget && (
-                <p style={{ color: 'var(--color-rejected)', fontWeight: 'var(--fw-bold)', marginTop: 6, fontSize: 'var(--text-sm)' }}>
-                  ⚠ Over budget by {formatCurrency(financial.over_budget_amount)}
-                </p>
-              )}
             </div>
           )}
         </div>
@@ -231,7 +374,14 @@ export function SiteDetailPage() {
       <div className='mgmt-section'>
         <div className='mgmt-section__header'>
           <h3 className='mgmt-section__title'>Expenses</h3>
-          <Button size='sm' onClick={() => setAddExpenseOpen(true)}>+ Add Expense</Button>
+          <Button
+            size='sm'
+            onClick={() => setAddExpenseOpen(true)}
+            disabled={!site?.is_active}
+            title={!site?.is_active ? 'Site is inactive' : undefined}
+          >
+            + Add Expense
+          </Button>
         </div>
 
         <DataTable
@@ -242,7 +392,7 @@ export function SiteDetailPage() {
           emptyMessage='No expenses recorded for this site.'
         />
 
-        {/* Inline payment history rows */}
+        {/* Inline payment history */}
         {expenseHistory?.items.map((expense) =>
           expandedExpenseId === expense.id ? (
             <div key={`payments-${expense.id}`} className='payment-history-panel'>
@@ -260,31 +410,32 @@ export function SiteDetailPage() {
                   <table className='dash-table'>
                     <thead>
                       <tr>
-                        <th>Receipt #</th>
+                        <th>Payment ID</th>
                         <th>Date</th>
+                        <th>Paid To (Supplier)</th>
                         <th>Amount</th>
                         <th>Method</th>
-                        <th>Reference</th>
-                        <th>Notes</th>
                         <th></th>
                       </tr>
                     </thead>
                     <tbody>
-                      {(paymentsMap[expense.id] ?? []).map((p) => (
-                        <tr key={p.id}>
-                          <td><code>RCP-{String(p.id).padStart(6, '0')}</code></td>
-                          <td>{new Date(`${p.payment_date}T00:00:00`).toLocaleDateString('en-IN')}</td>
-                          <td><strong>{formatCurrency(p.amount)}</strong></td>
-                          <td>{p.payment_mode}</td>
-                          <td>{p.reference_number ?? '—'}</td>
-                          <td>{p.remarks ?? '—'}</td>
-                          <td>
-                            <Button size='sm' variant='ghost' onClick={() => void downloadPaymentReceipt(expense.id, p.id)}>
-                              Receipt
-                            </Button>
-                          </td>
-                        </tr>
-                      ))}
+                      {(paymentsMap[expense.id] ?? []).map((p) => {
+                        const supplierName = expense.supplier_name ?? '—';
+                        return (
+                          <tr key={p.id}>
+                            <td><code>PAY-{String(p.id).padStart(6, '0')}</code></td>
+                            <td>{formatDisplayDate(p.payment_date)}</td>
+                            <td>{supplierName}</td>
+                            <td><strong>{formatINR(p.amount)}</strong></td>
+                            <td>{p.payment_mode}</td>
+                            <td>
+                              <Button size='sm' variant='ghost' onClick={() => void downloadPaymentReceipt(expense.id, p.id)}>
+                                Receipt
+                              </Button>
+                            </td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>
@@ -328,7 +479,6 @@ export function SiteDetailPage() {
           onClose={() => setPaymentExpense(null)}
           onSuccess={async () => {
             setPaymentExpense(null);
-            // Refresh payments for this expense if expanded
             if (expandedExpenseId === paymentExpense.id) {
               const payments = await listPayments(paymentExpense.id);
               setPaymentsMap((m) => ({ ...m, [paymentExpense.id]: payments }));
@@ -337,16 +487,164 @@ export function SiteDetailPage() {
           }}
         />
       )}
-      <ConfirmDialog
-        open={deactivateOpen}
-        onClose={() => setDeactivateOpen(false)}
-        onConfirm={handleDeactivate}
-        title='Deactivate Site'
-        message={`Deactivate ${site?.name ?? 'this site'}? Historical records will be preserved.`}
-        confirmLabel='Deactivate'
-        confirmVariant='danger'
-        loading={deactivating}
-      />
+
+      {/* Edit Budget Modal */}
+      {editBudgetOpen && (
+        <div className='sites-dialog-overlay'>
+          <div className='sites-dialog'>
+            <h3>Edit Site Budget</h3>
+            <p>Enter the approved cost budget for <strong>{site?.name}</strong>.</p>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 'var(--space-2)' }}>
+              <label style={{ fontSize: 'var(--text-sm)', fontWeight: 'var(--fw-medium)' }}>Budget Amount (₹)</label>
+              <input
+                className='form-input'
+                type='number'
+                min='0'
+                step='1'
+                value={budgetInput}
+                onChange={(e) => setBudgetInput(e.target.value)}
+                placeholder='Enter budget amount'
+                autoFocus
+              />
+              {budgetError && <p style={{ color: 'var(--color-rejected)', fontSize: 'var(--text-sm)' }}>{budgetError}</p>}
+            </div>
+            <div className='sites-dialog__actions'>
+              <Button variant='ghost' onClick={() => setEditBudgetOpen(false)} disabled={savingBudget}>Cancel</Button>
+              <Button variant='primary' onClick={() => void handleSaveBudget()} disabled={savingBudget}>
+                {savingBudget ? 'Saving...' : 'Save Budget'}
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Edit Expense Modal */}
+      {editExpense && (
+        <EditExpenseInlineModal
+          expense={editExpense}
+          error={editExpenseError}
+          saving={savingExpense}
+          onClose={() => { setEditExpense(null); setEditExpenseError(''); }}
+          onSave={(items) => void handleSaveExpense(editExpense, items)}
+        />
+      )}
+
+      {/* Activate/Deactivate confirm */}
+      {toggleConfirmOpen && (
+        <div className='sites-dialog-overlay'>
+          <div className='sites-dialog'>
+            <h3>{site?.is_active ? 'Deactivate' : 'Activate'} Site</h3>
+            <p>
+              {site?.is_active
+                ? `Deactivate "${site?.name}"? Historical records will be preserved.`
+                : `Activate "${site?.name}"?`}
+            </p>
+            <div className='sites-dialog__actions'>
+              <Button variant='ghost' onClick={() => setToggleConfirmOpen(false)} disabled={toggling}>Cancel</Button>
+              <Button
+                variant={site?.is_active ? 'danger' : 'primary'}
+                onClick={() => void handleToggleActive()}
+                disabled={toggling}
+              >
+                {toggling ? 'Processing...' : site?.is_active ? 'Deactivate' : 'Activate'}
+              </Button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+// ── Inline Edit Expense Modal ─────────────────────────────────────────────────
+
+interface EditExpenseItem {
+  item_name: string;
+  unit: string;
+  quantity: string;
+  unit_price: string;
+}
+
+interface EditExpenseModalProps {
+  expense: AdminExpenseOut;
+  error: string;
+  saving: boolean;
+  onClose: () => void;
+  onSave: (items: EditExpenseItem[]) => void;
+}
+
+function EditExpenseInlineModal({ expense, error, saving, onClose, onSave }: EditExpenseModalProps) {
+  const [items, setItems] = useState<EditExpenseItem[]>(
+    expense.items.map((i) => ({
+      item_name: i.item_name,
+      unit: i.unit,
+      quantity: String(i.quantity),
+      unit_price: String(i.unit_price),
+    }))
+  );
+  const [localError, setLocalError] = useState('');
+
+  const totalPaid = Number(expense.total_paid);
+  const indicativeTotal = items.reduce((sum, item) =>
+    sum + (Number(item.quantity) || 0) * (Number(item.unit_price) || 0), 0);
+
+  function validate(): boolean {
+    if (items.length === 0) { setLocalError('At least one line item is required'); return false; }
+    for (const item of items) {
+      if (!item.item_name.trim()) { setLocalError('Item name is required for all rows'); return false; }
+      if (!item.unit.trim()) { setLocalError('Unit is required for all rows'); return false; }
+      if (!item.quantity || Number(item.quantity) <= 0) { setLocalError('Quantity must be greater than zero'); return false; }
+      if (!item.unit_price || Number(item.unit_price) < 0) { setLocalError('Rate cannot be negative'); return false; }
+    }
+    if (indicativeTotal < totalPaid) {
+      setLocalError(`Total (${formatINR(indicativeTotal)}) cannot be less than already paid (${formatINR(totalPaid)})`);
+      return false;
+    }
+    setLocalError('');
+    return true;
+  }
+
+  function updateItem(index: number, field: keyof EditExpenseItem, value: string) {
+    setItems(items.map((row, i) => i === index ? { ...row, [field]: value } : row));
+  }
+
+  return (
+    <div className='sites-dialog-overlay'>
+      <div className='sites-dialog' style={{ maxWidth: 700, width: '95vw' }}>
+        <h3>Edit Expense — {expense.expense_number}</h3>
+        {expense.payment_status === 'PARTIALLY_PAID' && (
+          <p style={{ color: 'var(--color-returned)', fontSize: 'var(--text-sm)', background: 'var(--color-returned-bg)', padding: 'var(--space-2) var(--space-3)', borderRadius: 'var(--radius-sm)' }}>
+            Partially paid: {formatINR(expense.total_paid)} already recorded. Total cannot be reduced below this amount.
+          </p>
+        )}
+        {(localError || error) && (
+          <p style={{ color: 'var(--color-rejected)', fontSize: 'var(--text-sm)' }}>{localError || error}</p>
+        )}
+        <div style={{ overflowX: 'auto' }}>
+          {items.map((item, index) => (
+            <div key={index} style={{ display: 'grid', gridTemplateColumns: '2fr 1fr 1fr 1fr auto', gap: 'var(--space-2)', marginBottom: 'var(--space-2)', alignItems: 'center' }}>
+              <input className='form-input' placeholder='Item name' value={item.item_name} onChange={(e) => updateItem(index, 'item_name', e.target.value)} />
+              <input className='form-input' placeholder='Unit' value={item.unit} onChange={(e) => updateItem(index, 'unit', e.target.value)} />
+              <input type='number' className='form-input' placeholder='Qty' min='0' value={item.quantity} onChange={(e) => updateItem(index, 'quantity', e.target.value)} />
+              <input type='number' className='form-input' placeholder='Rate' min='0' value={item.unit_price} onChange={(e) => updateItem(index, 'unit_price', e.target.value)} />
+              <Button variant='ghost' size='sm' onClick={() => setItems(items.filter((_, i) => i !== index))}>✕</Button>
+            </div>
+          ))}
+          <Button variant='secondary' size='sm' onClick={() => setItems([...items, { item_name: '', unit: '', quantity: '', unit_price: '' }])}>
+            + Add Line Item
+          </Button>
+        </div>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: 'var(--text-sm)', color: 'var(--color-text-secondary)', marginTop: 'var(--space-2)' }}>
+          <span>Indicative Total: <strong>{formatINR(indicativeTotal)}</strong></span>
+          {totalPaid > 0 && <span>Already Paid: <strong style={{ color: 'var(--color-approved)' }}>{formatINR(totalPaid)}</strong></span>}
+        </div>
+        <div className='sites-dialog__actions'>
+          <Button variant='ghost' onClick={onClose} disabled={saving}>Cancel</Button>
+          <Button variant='primary' onClick={() => { if (validate()) onSave(items); }} disabled={saving}>
+            {saving ? 'Saving...' : 'Save Changes'}
+          </Button>
+        </div>
+      </div>
     </div>
   );
 }

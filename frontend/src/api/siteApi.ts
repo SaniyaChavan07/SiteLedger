@@ -38,6 +38,14 @@ export function deactivateSite(siteId: number): Promise<SiteOut> {
   return apiFetch<SiteOut>('/api/v1/sites/' + siteId + '/deactivate', { method: 'PATCH' });
 }
 
+export function activateSite(siteId: number): Promise<SiteOut> {
+  return apiFetch<SiteOut>('/api/v1/sites/' + siteId + '/activate', { method: 'PATCH' });
+}
+
+export function deleteSite(siteId: number): Promise<void> {
+  return apiFetch<void>('/api/v1/sites/' + siteId, { method: 'DELETE' });
+}
+
 export function listSiteExpenses<T = AdminExpenseOut>(siteId: number, query: PaginationQuery): Promise<Paginated<T>> {
   const params = new URLSearchParams();
   for (const [key, value] of Object.entries(query)) {

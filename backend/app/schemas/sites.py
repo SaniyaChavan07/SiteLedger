@@ -53,6 +53,7 @@ class SiteOut(BaseModel):
     site_code: str
     address: str | None
     site_type_id: int
+    site_type_name: str | None = None
     budget: Decimal
     is_active: bool
     created_at: datetime

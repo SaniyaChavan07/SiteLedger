@@ -18,7 +18,8 @@ def expense_invoice_pdf(
     db: Annotated[Session, Depends(get_db)],
 ):
     try:
-        pdf = generate_expense_invoice(db, expense_id)
+        admin_name = getattr(_admin, "full_name", "") or ""
+        pdf = generate_expense_invoice(db, expense_id, generated_by_name=admin_name)
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
     return Response(
@@ -36,7 +37,8 @@ def payment_receipt_pdf(
     db: Annotated[Session, Depends(get_db)],
 ):
     try:
-        pdf = generate_payment_receipt(db, expense_id, payment_id)
+        admin_name = getattr(_admin, "full_name", "") or ""
+        pdf = generate_payment_receipt(db, expense_id, payment_id, generated_by_name=admin_name)
     except LookupError as exc:
         raise HTTPException(status_code=404, detail=str(exc))
     return Response(

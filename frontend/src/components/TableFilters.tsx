@@ -15,6 +15,7 @@ interface TableFiltersProps {
   onSearchChange?: (value: string) => void;
   onSelectChange?: (key: string, value: string) => void;
   onClear: () => void;
+  compact?: boolean;
 }
 
 export function TableFilters({
@@ -24,6 +25,7 @@ export function TableFilters({
   onSearchChange,
   onSelectChange,
   onClear,
+  compact = false,
 }: TableFiltersProps) {
   const [draft, setDraft] = useState(search);
   useEffect(() => {
@@ -35,7 +37,7 @@ export function TableFilters({
 
   const active = Boolean(search) || selects.some((filter) => Boolean(filter.value));
   return (
-    <div className='table-filters'>
+    <div className={['table-filters', compact ? 'table-filters--compact' : ''].filter(Boolean).join(' ')}>
       {onSearchChange && (
         <input
           className='form-input table-filters__search'
