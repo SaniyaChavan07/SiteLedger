@@ -1,5 +1,5 @@
 """
-Manual payment recording for approved expenses.
+Manual payment recording for approved and directly recorded expenses.
 
 Concurrency protection:
 - SELECT FOR UPDATE locks the expense row for the duration of the
@@ -26,7 +26,7 @@ from app.models import Expense, Payment, PaymentMode, ApprovalStatus
 from app.schemas.expenses import PaymentCreate, PaymentOut
 from app.schemas.pagination import PaginatedResponse
 from app.services.financial import get_outstanding
-from app.services import audit_service, notification_service
+from app.services import audit_service
 from app.services.pagination import (
     PageParams,
     SortSpec,
@@ -72,10 +72,13 @@ def record_payment(
     if expense is None:
         raise HTTPException(status_code=404, detail="Expense not found")
 
-    if expense.approval_status != ApprovalStatus.APPROVED:
+    if payload.amount <= 0:
+        raise HTTPException(status_code=400, detail="Payment amount must be greater than zero")
+
+    if expense.approval_status not in (ApprovalStatus.APPROVED, ApprovalStatus.RECORDED):
         raise HTTPException(
             status_code=400,
-            detail="Payments can only be recorded against APPROVED expenses",
+            detail="Payments can only be recorded against APPROVED or RECORDED expenses",
         )
 
     # Calculate outstanding while holding the lock
@@ -109,20 +112,6 @@ def record_payment(
         description=f"Payment recorded against expense {expense.expense_number}",
         metadata={"expense_id": expense_id, "payment_id": payment.id},
     )
-    notification_service.notify_admins(
-        db,
-        event_type=notification_service.PAYMENT_RECORDED,
-        title=f"Payment recorded for {expense.expense_number}",
-        message=f"A payment of {payment.amount} was recorded.",
-        entity_type="payment",
-        entity_id=payment.id,
-    )
-    notification_service.notify_operator_payment_generic(
-        db,
-        operator_user_id=expense.created_by,
-        expense_id=expense.id,
-        expense_number=expense.expense_number,
-    )
     db.commit()
     db.refresh(payment)
     return payment
@@ -149,51 +138,6 @@ def list_payments(
         .order_by(Payment.payment_date, Payment.id)
         .all()
     )
-
-
-@router.get("/{expense_id}/payments/{payment_id}/proofs", response_model=list[dict])
-def get_payment_proofs(
-    expense_id: int,
-    payment_id: int,
-    _admin: AdminUser,
-    db: Annotated[Session, Depends(get_db)],
-):
-    """
-    Return all proof attachments for a payment.
-    Admin only — operators receive 403.
-    """
-    _ = _admin
-    expense = db.get(Expense, expense_id)
-    if expense is None:
-        raise HTTPException(status_code=404, detail="Expense not found")
-
-    payment = db.get(Payment, payment_id)
-    if payment is None or payment.expense_id != expense_id:
-        raise HTTPException(status_code=404, detail="Payment not found")
-
-    # Get all attachments linked to this payment (proofs)
-    from app.models import Attachment
-    attachments = (
-        db.query(Attachment)
-        .filter(
-            Attachment.expense_id == expense_id,
-            Attachment.payment_id == payment_id
-        )
-        .order_by(Attachment.id)
-        .all()
-    )
-
-    return [
-        {
-            "id": att.id,
-            "expense_id": att.expense_id,
-            "original_filename": att.original_filename,
-            "mime_type": att.mime_type,
-            "file_size_bytes": att.file_size_bytes,
-            "uploaded_at": att.uploaded_at.isoformat() if att.uploaded_at else None,
-        }
-        for att in attachments
-    ]
 
 
 # ── Global payment ledger (new endpoint) ──────────────────────────────────────

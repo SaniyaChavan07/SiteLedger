@@ -57,11 +57,12 @@ _VALID_REPORT_TYPES: frozenset[str] = frozenset(
         "site_operator_activity",
         "payment_history",
         "outstanding_payments",
+        "custom",
     }
 )
 
 # Admin-only report types — operators receive 403
-_ADMIN_ONLY_TYPES: frozenset[str] = frozenset({"payment_history", "outstanding_payments"})
+_ADMIN_ONLY_TYPES: frozenset[str] = frozenset({"payment_history", "outstanding_payments", "custom"})
 
 
 def _build_filters_applied(
@@ -115,6 +116,7 @@ def _report_data(
     payment_status: str | None,
     payment_date_from: date | None,
     payment_date_to: date | None,
+    fields: str | None = None,
 ) -> tuple[list[dict], bool]:
     if report_type not in _VALID_REPORT_TYPES:
         raise HTTPException(
@@ -155,6 +157,20 @@ def _report_data(
             current_user_id=current_user.id,
             **common_kwargs,
         )
+    elif report_type == "custom":
+        data = report_service.custom_report(
+            db,
+            fields=fields,
+            start_date=start_date,
+            end_date=end_date,
+            site_id=site_id,
+            supplier_id=supplier_id,
+            category_id=category_id,
+            approval_status=approval_status,
+            payment_status=payment_status,
+            payment_date_from=payment_date_from,
+            payment_date_to=payment_date_to,
+        )
     elif report_type == "payment_history":
         data = report_service.payment_history_report(db, **common_kwargs)
     else:
@@ -190,6 +206,7 @@ def get_report(
         date | None,
         Query(description="Admin only. Filter payments on or before this date"),
     ] = None,
+    fields: Annotated[str | None, Query(description="Custom report columns, comma separated")] = None,
 ) -> dict:
     data, is_admin = _report_data(
         report_type=report_type,
@@ -204,6 +221,7 @@ def get_report(
         payment_status=payment_status,
         payment_date_from=payment_date_from,
         payment_date_to=payment_date_to,
+        fields=fields,
     )
 
     # ── Build response envelope ────────────────────────────────────────────────
@@ -244,6 +262,7 @@ def export_report(
     payment_status: str | None = None,
     payment_date_from: date | None = None,
     payment_date_to: date | None = None,
+    fields: str | None = None,
 ) -> StreamingResponse:
     data, is_admin = _report_data(
         report_type=report_type,
@@ -258,6 +277,7 @@ def export_report(
         payment_status=payment_status,
         payment_date_from=payment_date_from,
         payment_date_to=payment_date_to,
+        fields=fields,
     )
     filters = _build_filters_applied(
         start_date=start_date,

@@ -1,5 +1,6 @@
 import { NavLink } from 'react-router-dom';
 import type { ReactNode } from 'react';
+import { BrandLogo } from '../components';
 import './Sidebar.css';
 
 interface NavItem {
@@ -27,9 +28,8 @@ export function Sidebar({ navItems, open, onClose }: SidebarProps) {
       )}
 
       <aside className={['sidebar', open ? 'sidebar--open' : ''].filter(Boolean).join(' ')}>
-        <div className='sidebar__logo'>
-          <span className='sidebar__logo-icon'>SJGE</span>
-          <span className='sidebar__logo-text'>Shree Jay Ganesh Enterprises</span>
+        <div className='sidebar__brand'>
+          <BrandLogo size="sm" showText={true} />
         </div>
 
         <nav className='sidebar__nav' aria-label='Main navigation'>
@@ -38,7 +38,7 @@ export function Sidebar({ navItems, open, onClose }: SidebarProps) {
               <li key={item.to}>
                 <NavLink
                   to={item.to}
-                  end={item.to.endsWith('/admin') || item.to.endsWith('/operator')}
+                  end={item.to.endsWith('/admin')}
                   className={({ isActive }) =>
                     ['sidebar__link', isActive ? 'sidebar__link--active' : '']
                       .filter(Boolean)

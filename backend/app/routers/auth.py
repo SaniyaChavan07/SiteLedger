@@ -10,7 +10,7 @@ from app.core.security import create_access_token, hash_password, verify_passwor
 _DUMMY_HASH = hash_password("__dummy_constant_siteledger__")
 from app.db.session import get_db
 from app.dependencies import CurrentUser
-from app.models import User
+from app.models import User, UserRole
 from app.schemas.auth import LoginRequest, TokenResponse, UserResponse
 
 router = APIRouter(prefix="/api/v1/auth", tags=["Auth"])
@@ -36,7 +36,7 @@ def login(payload: LoginRequest, db: Session = Depends(get_db)):
     except UnknownHashError:
         password_ok = False
 
-    if not password_ok or user is None:
+    if not password_ok or user is None or user.role != UserRole.ADMIN:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid credentials",

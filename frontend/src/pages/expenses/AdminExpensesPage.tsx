@@ -5,12 +5,11 @@
 
 import { useCallback, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
-import { DataTable, ErrorBanner, PageHeader, Pagination, StatusBadge, TableFilters } from '../../components';
+import { DataTable, ErrorBanner, PageHeader, Pagination, TableFilters } from '../../components';
 import type { Column } from '../../components';
-import type { ExpenseStatus } from '../../components';
 import { listExpensesPage } from '../../api/expenseApi';
 import { useFetch } from '../../hooks/useFetch';
-import type { OperatorExpenseOut } from '../../types/expenses';
+import type { AdminExpenseOut } from '../../types/expenses';
 import { formatINR, formatDate } from '../../types/models';
 import { EXPENSE_STATUS_OPTIONS } from './expenseStatusOptions';
 import '../ManagementPage.css';
@@ -19,7 +18,7 @@ export function AdminExpensesPage() {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
   const [statusFilter, setStatusFilter] = useState('');
-  const fetcher = useCallback(() => listExpensesPage<OperatorExpenseOut>({
+  const fetcher = useCallback(() => listExpensesPage<AdminExpenseOut>({
     page,
     page_size: pageSize,
     approval_status: statusFilter || undefined,
@@ -27,7 +26,7 @@ export function AdminExpensesPage() {
   const { data, loading, error, reload } = useFetch(fetcher, [page, pageSize, statusFilter]);
   const navigate = useNavigate();
 
-  const columns: Column<OperatorExpenseOut>[] = [
+  const columns: Column<AdminExpenseOut>[] = [
     {
       key: 'num',
       header: 'Expense #',
@@ -61,7 +60,16 @@ export function AdminExpensesPage() {
     {
       key: 'status',
       header: 'Status',
-      render: (r) => <StatusBadge status={r.approval_status as ExpenseStatus} />,
+      render: (r) => (
+        <span style={{
+          display: 'inline-block', padding: '2px 8px',
+          borderRadius: 'var(--radius-full)', fontSize: 'var(--text-xs)',
+          fontWeight: 'var(--fw-semibold)', textTransform: 'uppercase',
+          background: 'var(--color-draft-bg)', color: 'var(--color-draft)',
+        }}>
+          {r.approval_status}
+        </span>
+      ),
     },
     {
       key: 'created',

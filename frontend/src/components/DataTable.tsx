@@ -6,7 +6,7 @@ import './DataTable.css';
 export interface Column<T> {
   key: string;
   header: string;
-  render: (row: T) => ReactNode;
+  render: (row: T, index?: number) => ReactNode;
   width?: string;
 }
 
@@ -56,7 +56,7 @@ export function DataTable<T>({
           </tr>
         </thead>
         <tbody className='data-table__tbody'>
-          {rows.map((row) => (
+          {rows.map((row, index) => (
             <tr
               key={rowKey(row)}
               className={'data-table__tr' + (onRowClick ? ' data-table__tr--clickable' : '')}
@@ -64,7 +64,7 @@ export function DataTable<T>({
             >
               {columns.map((col) => (
                 <td key={col.key} className='data-table__td'>
-                  {col.render(row)}
+                  {col.render(row, index)}
                 </td>
               ))}
             </tr>

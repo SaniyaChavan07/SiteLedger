@@ -29,6 +29,7 @@ def create_budget(
 
     budget = Budget(site_id=site_id, **payload.model_dump())
     db.add(budget)
+    site.budget = budget.approved_amount
     db.flush()  # get budget.id before audit
     audit_service.log(
         db,
@@ -74,6 +75,10 @@ def update_budget(
 
     for field, value in payload.model_dump(exclude_unset=True).items():
         setattr(budget, field, value)
+    if payload.approved_amount is not None:
+        budget_record = db.get(Site, site_id)
+        if budget_record is not None:
+            budget_record.budget = budget.approved_amount
 
     audit_service.log(
         db,

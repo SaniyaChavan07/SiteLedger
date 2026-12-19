@@ -1,6 +1,6 @@
 import { useState, useRef, useEffect } from 'react';
 import { useAuth } from '../auth';
-import { NotificationBell } from '../components/NotificationBell';
+import { useLanguage } from '../i18n/LanguageContext';
 import './Topbar.css';
 
 interface TopbarProps {
@@ -25,9 +25,10 @@ export function Topbar({ pageTitle, onMenuToggle }: TopbarProps) {
     return () => document.removeEventListener('mousedown', handleClick);
   }, []);
 
+  const { lang, toggle: toggleLang, t } = useLanguage();
   const initials = getInitials(user?.full_name, user?.email);
   const displayName = user?.full_name ?? user?.email ?? '';
-  const roleLabel = user?.role === 'ADMIN' ? 'Admin' : 'Site Operator';
+  const roleLabel = 'Admin';
 
   return (
     <header className='topbar'>
@@ -42,7 +43,16 @@ export function Topbar({ pageTitle, onMenuToggle }: TopbarProps) {
       <h2 className='topbar__title'>{pageTitle}</h2>
 
       <div className='topbar__right'>
-        <NotificationBell />
+        <button
+          className='topbar__lang-toggle'
+          onClick={toggleLang}
+          title={lang === 'en' ? 'Switch to Marathi' : 'Switch to English'}
+          aria-label='Toggle language'
+        >
+          <span className={`lang-option ${lang === 'en' ? 'lang-option--active' : ''}`}>EN</span>
+          <span className='lang-divider'>|</span>
+          <span className={`lang-option ${lang === 'mr' ? 'lang-option--active' : ''}`}>म</span>
+        </button>
         <div className='topbar__user-menu' ref={menuRef}>
           <button
             className='topbar__avatar'
@@ -67,7 +77,7 @@ export function Topbar({ pageTitle, onMenuToggle }: TopbarProps) {
                 onClick={() => { setMenuOpen(false); logout(); }}
               >
                 <LogoutIcon />
-                Sign out
+                {t.signOut}
               </button>
             </div>
           )}

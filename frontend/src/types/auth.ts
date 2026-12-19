@@ -1,7 +1,7 @@
 /** Exact shapes returned by the FastAPI backend.
  *  Field names match the Pydantic schemas in backend/app/schemas/auth.py */
 
-export type UserRole = 'ADMIN' | 'SITE_OPERATOR';
+export type UserRole = 'ADMIN';
 
 /** POST /api/v1/auth/login -> TokenResponse */
 export interface TokenResponse {

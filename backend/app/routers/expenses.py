@@ -8,23 +8,20 @@ from sqlalchemy import and_, select
 from sqlalchemy.orm import Session
 
 from app.db.session import get_db
-from app.dependencies import CurrentUser
+from app.dependencies import AdminUser
 from app.models import (
     Contract,
     Expense,
     ExpenseCategory,
     ExpenseItem,
     Site,
-    SiteAssignment,
     Supplier,
-    UserRole,
     ApprovalStatus,
 )
 from app.schemas.expenses import (
     AdminExpenseOut,
     ExpenseCreate,
     ExpenseUpdate,
-    OperatorExpenseOut,
 )
 from app.schemas.pagination import PaginatedResponse
 from app.services.financial import derive_payment_status, get_outstanding, get_total_paid
@@ -38,12 +35,12 @@ from app.services.pagination import (
 
 router = APIRouter(prefix="/api/v1/expenses", tags=["Expenses"])
 
-_OPERATOR_EXPENSE_SORT = {
+_ADMIN_EXPENSE_SORT = {
     "created_at": Expense.created_at,
     "approval_status": Expense.approval_status,
     "id": Expense.id,
+    "total_amount": Expense.total_amount,
 }
-_ADMIN_EXPENSE_SORT = {**_OPERATOR_EXPENSE_SORT, "total_amount": Expense.total_amount}
 
 
 def _get_sort_spec(
@@ -69,28 +66,8 @@ def _calc_totals(
     return subtotal, subtotal + additional_charges
 
 
-def _verify_operator_site_access(db: Session, operator_id: int, site_id: int) -> None:
-    assignment = (
-        db.query(SiteAssignment)
-        .filter(
-            SiteAssignment.site_id == site_id,
-            SiteAssignment.operator_id == operator_id,
-            SiteAssignment.is_active.is_(True),
-        )
-        .first()
-    )
-    if assignment is None:
-        raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Not assigned to this site",
-        )
-
-
-def _serialize_expense(expense: Expense, db: Session, is_admin: bool):
-    """Return the correct schema instance depending on caller role."""
-    if not is_admin:
-        return OperatorExpenseOut.model_validate(expense)
-
+def _serialize_expense(expense: Expense, db: Session) -> AdminExpenseOut:
+    """Return an expense with administrator payment summaries."""
     total_paid = get_total_paid(db, expense.id)
     outstanding = get_outstanding(db, expense.id, expense.total_amount)
     payment_status = derive_payment_status(total_paid, expense.total_amount)
@@ -105,17 +82,13 @@ def _serialize_expense(expense: Expense, db: Session, is_admin: bool):
 @router.post("", status_code=status.HTTP_201_CREATED)
 def create_expense(
     payload: ExpenseCreate,
-    current_user: CurrentUser,
+    current_user: AdminUser,
     db: Annotated[Session, Depends(get_db)],
 ):
     # Validate site
     site = db.get(Site, payload.site_id)
     if site is None or not site.is_active:
         raise HTTPException(status_code=400, detail="Invalid or inactive site")
-
-    # Operators must be assigned to the site
-    if current_user.role == UserRole.SITE_OPERATOR:
-        _verify_operator_site_access(db, current_user.id, payload.site_id)
 
     # Validate supplier
     supplier = db.get(Supplier, payload.supplier_id)
@@ -148,7 +121,10 @@ def create_expense(
         additional_charges=payload.additional_charges,
         subtotal=subtotal,
         total_amount=total_amount,
-        approval_status=ApprovalStatus.DRAFT,
+        approval_status=ApprovalStatus.RECORDED,
+        recipient_name=payload.recipient_name,
+        recipient_address=payload.recipient_address,
+        recipient_gstin=payload.recipient_gstin,
     )
     db.add(expense)
     db.flush()  # get expense.id before inserting items
@@ -175,17 +151,17 @@ def create_expense(
         metadata={
             "expense_number": expense.expense_number,
             "site_id": expense.site_id,
-            "operator_id": expense.created_by,
+            "admin_id": expense.created_by,
         },
     )
     db.commit()
     db.refresh(expense)
-    return _serialize_expense(expense, db, current_user.role == UserRole.ADMIN)
+    return _serialize_expense(expense, db)
 
 
-@router.get("", response_model=None)
+@router.get("", response_model=PaginatedResponse[AdminExpenseOut])
 def list_expenses(
-    current_user: CurrentUser,
+    _admin: AdminUser,
     db: Annotated[Session, Depends(get_db)],
     page_params: Annotated[PageParams, Depends(get_page_params)],
     sort: Annotated[SortSpec, Depends(_get_sort_spec)],
@@ -199,14 +175,7 @@ def list_expenses(
         None, description="Filter by approval_status (DRAFT/SUBMITTED/RETURNED/APPROVED/REJECTED)"
     ),
 ):
-    """
-    Paginated expense list.
-    Admin sees all expenses; operator sees only their own.
-    Filters: expense_number (ilike), date_from/date_to on created_at,
-             site_id, supplier_id, category_id, approval_status.
-    Sort allowlist: created_at, approval_status, id (+ total_amount for admin only).
-    """
-    is_admin = current_user.role == UserRole.ADMIN
+    """Paginated administrator expense list with filters and sorting."""
 
     status_filter: ApprovalStatus | None = None
     if approval_status is not None:
@@ -219,9 +188,6 @@ def list_expenses(
             )
 
     stmt = select(Expense)
-    if not is_admin:
-        stmt = stmt.where(Expense.created_by == current_user.id)
-
     conditions = []
     if expense_number is not None:
         conditions.append(Expense.expense_number.ilike(f"%{expense_number}%"))
@@ -244,27 +210,17 @@ def list_expenses(
     if conditions:
         stmt = stmt.where(and_(*conditions))
 
-    allowlist = _ADMIN_EXPENSE_SORT if is_admin else _OPERATOR_EXPENSE_SORT
     result = paginate(
         stmt,
         page=page_params.page,
         page_size=page_params.page_size,
         sort=sort,
-        allowlist=allowlist,
+        allowlist=_ADMIN_EXPENSE_SORT,
         session=db,
     )
 
-    items = [_serialize_expense(e, db, is_admin) for e in result["items"]]
-    if is_admin:
-        return PaginatedResponse[AdminExpenseOut](
-            items=items,
-            total=result["total"],
-            page=result["page"],
-            page_size=result["page_size"],
-            total_pages=result["total_pages"],
-        )
-    return PaginatedResponse[OperatorExpenseOut](
-        items=items,
+    return PaginatedResponse[AdminExpenseOut](
+        items=[_serialize_expense(expense, db) for expense in result["items"]],
         total=result["total"],
         page=result["page"],
         page_size=result["page_size"],
@@ -275,25 +231,21 @@ def list_expenses(
 @router.get("/{expense_id}")
 def get_expense(
     expense_id: int,
-    current_user: CurrentUser,
+    _admin: AdminUser,
     db: Annotated[Session, Depends(get_db)],
 ):
     expense = db.get(Expense, expense_id)
     if expense is None:
         raise HTTPException(status_code=404, detail="Expense not found")
 
-    if current_user.role != UserRole.ADMIN:
-        if expense.created_by != current_user.id:
-            raise HTTPException(status_code=403, detail="Access denied")
-
-    return _serialize_expense(expense, db, current_user.role == UserRole.ADMIN)
+    return _serialize_expense(expense, db)
 
 
 @router.patch("/{expense_id}")
 def update_expense(
     expense_id: int,
     payload: ExpenseUpdate,
-    current_user: CurrentUser,
+    current_user: AdminUser,
     db: Annotated[Session, Depends(get_db)],
 ):
     expense = db.get(Expense, expense_id)
@@ -305,16 +257,21 @@ def update_expense(
     if site is None or not site.is_active:
         raise HTTPException(status_code=400, detail="Invalid or inactive site")
 
-    # Only the creator can edit
-    if expense.created_by != current_user.id:
-        raise HTTPException(status_code=403, detail="Access denied")
-
-    # Only DRAFT or RETURNED expenses can be edited
-    if expense.approval_status not in (ApprovalStatus.DRAFT, ApprovalStatus.RETURNED):
+    # DRAFT/RETURNED are retained for legacy records; RECORDED is the normal
+    # directly-recorded expense and can be edited until its paid amount reaches/exceeds its total.
+    if expense.approval_status not in (ApprovalStatus.DRAFT, ApprovalStatus.RETURNED, ApprovalStatus.RECORDED):
         raise HTTPException(
             status_code=400,
-            detail="Only DRAFT or RETURNED expenses can be edited",
+            detail="Only DRAFT, RETURNED, or RECORDED expenses can be edited",
         )
+
+    if expense.approval_status == ApprovalStatus.RECORDED:
+        from app.services.financial import get_total_paid
+        if get_total_paid(db, expense.id) >= expense.total_amount:
+            raise HTTPException(
+                status_code=400,
+                detail="A RECORDED expense cannot be edited after it is fully paid",
+            )
 
     if payload.supplier_id is not None:
         supplier = db.get(Supplier, payload.supplier_id)
@@ -334,7 +291,14 @@ def update_expense(
             raise HTTPException(status_code=400, detail="Invalid contract for this site")
         expense.contract_id = payload.contract_id
 
-    for field in ("supplier_invoice_number", "invoice_date", "notes"):
+    for field in (
+        "supplier_invoice_number",
+        "invoice_date",
+        "notes",
+        "recipient_name",
+        "recipient_address",
+        "recipient_gstin",
+    ):
         val = getattr(payload, field)
         if val is not None:
             setattr(expense, field, val)
@@ -368,6 +332,12 @@ def update_expense(
     expense.subtotal = subtotal
     expense.total_amount = subtotal + expense.additional_charges
 
+    if get_total_paid(db, expense.id) > expense.total_amount:
+        raise HTTPException(
+            status_code=400,
+            detail="Expense total cannot be reduced below the recorded payment total",
+        )
+
     audit_service.log(
         db,
         actor_user_id=current_user.id,
@@ -379,4 +349,4 @@ def update_expense(
     )
     db.commit()
     db.refresh(expense)
-    return _serialize_expense(expense, db, current_user.role == UserRole.ADMIN)
+    return _serialize_expense(expense, db)

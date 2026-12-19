@@ -6,7 +6,8 @@ export type ReportType =
   | 'approval_status'
   | 'site_operator_activity'
   | 'payment_history'
-  | 'outstanding_payments';
+  | 'outstanding_payments'
+  | 'custom';
 
 export interface ReportResponse {
   report_type: ReportType;

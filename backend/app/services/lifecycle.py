@@ -1,27 +1,26 @@
-"""
-Lifecycle transactions: site and operator deactivation.
+""" 
+Lifecycle transactions: site and administrator deactivation.
 
 Every function here owns ONE database transaction: the status flip,
-assignment endings, audit entry, and notifications all commit (or roll
-back) together. Routers call these services instead of mutating state
+assignment endings and audit entries commit (or roll back) together.
+Routers call these services instead of mutating state
 inline, so a partially-applied deactivation can never be observed.
 
 Design decision — idempotency: `deactivate_site` REJECTS an already
 inactive site with HTTP 400 ("Site is already inactive") instead of
 returning it unchanged. A silent no-op would let a caller believe a
 re-activation/deactivation cycle happened; an explicit 400 makes the
-state machine observable and prevents duplicate audit/notification
+state machine observable and prevents duplicate audit
 side effects for the same logical action.
 """
 
 from datetime import datetime, timezone
-
 from fastapi import HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.models import Site, SiteAssignment, User, UserRole
-from app.services import audit_service, notification_service
+from app.services import audit_service
 
 
 def deactivate_site(db: Session, *, site_id: int, admin: User) -> Site:
@@ -34,8 +33,7 @@ def deactivate_site(db: Session, *, site_id: int, admin: User) -> Site:
          (is_active=False, ended_at=now UTC).
       3. Write an audit SITE_DEACTIVATED entry (entity: site) carrying
          the site name/code and the ended assignment ids.
-      4. Notify each affected operator (SITE_DEACTIVATED, entity: site).
-      5. Commit once; rollback on any error.
+      4. Commit once; rollback on any error.
 
     History (expenses, payments, approvals, attachments, assignment
     rows) is preserved automatically — nothing is ever deleted.
@@ -62,14 +60,11 @@ def deactivate_site(db: Session, *, site_id: int, admin: User) -> Site:
             .with_for_update()
         ).scalars().all()
 
-        operator_ids: list[int] = []
         ended_assignment_ids: list[int] = []
         for assignment in active_assignments:
             assignment.is_active = False
             assignment.ended_at = now
             ended_assignment_ids.append(assignment.id)
-            if assignment.operator_id not in operator_ids:
-                operator_ids.append(assignment.operator_id)
 
         site.is_active = False
 
@@ -86,31 +81,6 @@ def deactivate_site(db: Session, *, site_id: int, admin: User) -> Site:
                 "ended_assignment_ids": ended_assignment_ids,
             },
         )
-        for assignment in active_assignments:
-            notification_service.notify(
-                db,
-                recipient_user_ids=[assignment.operator_id],
-                event_type=notification_service.ASSIGNMENT_ENDED,
-                title="Site assignment ended",
-                message="Your active site assignment has ended because your account was deactivated.",
-                entity_type="site",
-                entity_id=assignment.site_id,
-            )
-
-        if operator_ids:
-            notification_service.notify(
-                db,
-                recipient_user_ids=operator_ids,
-                event_type=notification_service.SITE_DEACTIVATED,
-                title=f"Site {site.name} deactivated",
-                message=(
-                    f"Site '{site.name}' ({site.site_code}) has been deactivated "
-                    "and your assignment to it has ended."
-                ),
-                entity_type="site",
-                entity_id=site.id,
-            )
-
         db.commit()
         db.refresh(site)
         return site
@@ -122,7 +92,7 @@ def deactivate_site(db: Session, *, site_id: int, admin: User) -> Site:
         raise
 
 
-# ── User (operator) deactivation ─────────────────────────────────────────────
+# ── Administrator deactivation ────────────────────────────────────────────────
 #
 # Error-code choice (documented per task 2.3): 400 (not 403) for both
 # refusal cases — deactivating another ADMIN and deactivating yourself.
@@ -131,24 +101,20 @@ def deactivate_site(db: Session, *, site_id: int, admin: User) -> Site:
 # caller privileges, so 400 "Bad Request / invalid target" is the accurate
 # status. 403 would imply the caller's role is insufficient, which is false.
 # Idempotency mirrors deactivate_site: an already-inactive target is a 400
-# so the state machine stays observable and no duplicate audit/notifications
-# are emitted for the same logical action.
+# so the state machine stays observable and no duplicate audit entries occur.
 
 def deactivate_user(db: Session, *, user_id: int, admin: User) -> User:
     """
-    Deactivate a user and end all their active assignments — one transaction.
+    Deactivate an administrator — one transaction.
 
     Steps (all inside a single commit):
       1. SELECT the user FOR UPDATE (404 if missing; 400 if already
          inactive, if the target is another ADMIN, or if the admin is
          targeting themselves).
       2. Set is_active=False.
-      3. End every active SiteAssignment where operator_id == user
-         (is_active=False, ended_at=now UTC).
-      4. Write an audit USER_DEACTIVATED entry (entity: user) carrying
-         email, role, and the ended assignment ids — never a password
-         hash or token.
-      5. Commit once; rollback on any error.
+      3. Write an audit USER_DEACTIVATED entry (entity: user) carrying
+         email and role — never a password hash or token.
+      4. Commit once; rollback on any error.
 
     Historical rows (expenses, payments, approvals, attachments,
     ended assignments) are preserved — nothing is deleted.
@@ -173,24 +139,8 @@ def deactivate_user(db: Session, *, user_id: int, admin: User) -> User:
         )
 
     savepoint = db.begin_nested()
-    savepoint = db.begin_nested()
     try:
         now = datetime.now(timezone.utc)
-
-        active_assignments = db.execute(
-            select(SiteAssignment)
-            .where(
-                SiteAssignment.operator_id == user_id,
-                SiteAssignment.is_active.is_(True),
-            )
-            .with_for_update()
-        ).scalars().all()
-
-        ended_assignment_ids: list[int] = []
-        for assignment in active_assignments:
-            assignment.is_active = False
-            assignment.ended_at = now
-            ended_assignment_ids.append(assignment.id)
 
         user.is_active = False
 
@@ -204,7 +154,6 @@ def deactivate_user(db: Session, *, user_id: int, admin: User) -> User:
             metadata={
                 "email": user.email,
                 "role": user.role.value,
-                "ended_assignment_ids": ended_assignment_ids,
             },
         )
 
@@ -221,13 +170,7 @@ def deactivate_user(db: Session, *, user_id: int, admin: User) -> User:
 
 def reactivate_user(db: Session, *, user_id: int, admin: User) -> User:
     """
-    Reactivate a user — one transaction, NO assignment restore.
-
-    Sets is_active=True and audits USER_REACTIVATED. Assignment rows
-    are deliberately left as they are (ended stays ended): reactivation
-    NEVER restores a site assignment, even when the site currently has
-    no active operator — an Admin must create a new assignment through
-    the normal assignment flow.
+    Reactivate an administrator and audit the change.
     """
     user = db.execute(
         select(User).where(User.id == user_id).with_for_update()
@@ -252,7 +195,6 @@ def reactivate_user(db: Session, *, user_id: int, admin: User) -> User:
             metadata={
                 "email": user.email,
                 "role": user.role.value,
-                "assignments_restored": "none",  # explicit: none, ever
             },
         )
 

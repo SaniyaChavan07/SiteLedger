@@ -1,6 +1,6 @@
 import csv
 import io
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from decimal import Decimal
 from typing import Any
 
@@ -8,7 +8,7 @@ from openpyxl import Workbook
 from openpyxl.styles import Font
 from reportlab.lib import colors
 from reportlab.lib.pagesizes import A4, landscape
-from reportlab.lib.styles import getSampleStyleSheet
+from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import mm
 from reportlab.pdfbase.pdfmetrics import stringWidth
 from reportlab.platypus import Paragraph, SimpleDocTemplate, Spacer, Table, TableStyle
@@ -20,7 +20,9 @@ def _display_value(value: Any) -> str:
     if isinstance(value, Decimal):
         return f"{value:,.2f}"
     if isinstance(value, datetime):
-        return value.isoformat()
+        return value.strftime("%d-%b-%Y")
+    if isinstance(value, date):
+        return value.strftime("%d-%b-%Y")
     return str(value)
 
 
@@ -41,6 +43,7 @@ def render_csv(data: list[dict[str, Any]], title: str, filters: dict[str, Any]) 
     if headers:
         writer.writerow(headers)
         writer.writerows(rows)
+    writer.writerow([])
     return stream.getvalue().encode("utf-8-sig")
 
 
@@ -63,6 +66,7 @@ def render_xlsx(data: list[dict[str, Any]], title: str, filters: dict[str, Any])
         for index, header in enumerate(headers, start=1):
             width = min(max(len(header), *(len(row[index - 1]) for row in rows) if rows else [0]) + 2, 45)
             sheet.column_dimensions[sheet.cell(1, index).column_letter].width = width
+    sheet.append([])
     stream = io.BytesIO()
     workbook.save(stream)
     return stream.getvalue()
@@ -99,27 +103,49 @@ def render_pdf(data: list[dict[str, Any]], title: str, filters: dict[str, Any]) 
     headers, rows = _headers_and_rows(data)
     if headers:
         page_width = landscape(A4)[0] - 24 * mm
-        widths = []
+        desired_widths = []
         for index, header in enumerate(headers):
             content_width = max(
                 [stringWidth(header, "Helvetica-Bold", 7)]
                 + [stringWidth(row[index], "Helvetica", 7) for row in rows]
             )
-            widths.append(min(max(content_width + 8, 45), page_width / len(headers)))
-        table_data = [headers] + rows
-        table = Table(table_data, repeatRows=1, colWidths=widths)
+            desired_widths.append(max(content_width + 10, 45))
+        scale = page_width / sum(desired_widths)
+        if scale < 1:
+            widths = [max(32, width * scale) for width in desired_widths]
+            widths[-1] += page_width - sum(widths)
+        else:
+            widths = desired_widths
+
+        cell_style = ParagraphStyle(
+            "ReportCell",
+            fontName="Helvetica",
+            fontSize=7,
+            leading=8,
+        )
+        header_style = ParagraphStyle(
+            "ReportHeader",
+            parent=cell_style,
+            fontName="Helvetica-Bold",
+            textColor=colors.white,
+        )
+        table_data = [[Paragraph(str(header), header_style) for header in headers]]
+        table_data += [[Paragraph(str(value), cell_style) for value in row] for row in rows]
+        table = Table(table_data, repeatRows=1, colWidths=widths, splitByRow=1)
         table.setStyle(TableStyle([
             ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#1f2937")),
-            ("TEXTCOLOR", (0, 0), (-1, 0), colors.white),
-            ("FONTNAME", (0, 0), (-1, 0), "Helvetica-Bold"),
-            ("FONTSIZE", (0, 0), (-1, -1), 7),
             ("GRID", (0, 0), (-1, -1), 0.25, colors.grey),
-            ("VALIGN", (0, 0), (-1, -1), "TOP"),
+            ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+            ("LEFTPADDING", (0, 0), (-1, -1), 3),
+            ("RIGHTPADDING", (0, 0), (-1, -1), 3),
+            ("TOPPADDING", (0, 0), (-1, -1), 3),
+            ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
             ("ROWBACKGROUNDS", (0, 1), (-1, -1), [colors.white, colors.HexColor("#f3f4f6")]),
         ]))
         story.append(table)
     else:
         story.append(Paragraph("No matching records.", styles["Normal"]))
+    story.append(Spacer(1, 6 * mm))
     document.build(story, onFirstPage=_page_number, onLaterPages=_page_number)
     return stream.getvalue()
 

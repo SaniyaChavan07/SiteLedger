@@ -8,9 +8,9 @@ from app.core.config import settings
 from app.db.session import get_db
 from app.routers import attachments, auth, budgets, expenses, sites, suppliers, users
 from app.routers import approvals, payments, dashboard, site_types
-from app.routers import activity
 from app.routers import reports
-from app.routers import notifications
+from app.routers import invoices
+from app.routers import translate
 
 app = FastAPI(
     title=settings.app_name,
@@ -34,15 +34,15 @@ app.include_router(site_types.router)
 app.include_router(users.router)
 app.include_router(suppliers.router)
 app.include_router(budgets.router)
-app.include_router(approvals.router)   # must come before expenses (shares prefix)
+app.include_router(approvals.router)
 app.include_router(expenses.router)
 app.include_router(attachments.router)
 app.include_router(payments.router)
 app.include_router(payments.global_payments_router)
 app.include_router(dashboard.router)
-app.include_router(activity.router)
 app.include_router(reports.router)
-app.include_router(notifications.router)
+app.include_router(invoices.router)
+app.include_router(translate.router)
 
 
 @app.get("/health", tags=["Health"])

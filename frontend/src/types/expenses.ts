@@ -4,8 +4,7 @@
  * Rules:
  *  - Decimal fields arrive as strings from FastAPI.  Use formatINR() to display.
  *  - Never compute totals on the frontend; always use total_amount from the server.
- *  - OperatorExpenseOut has NO payment fields.
- *  - AdminExpenseOut adds total_paid, outstanding, payment_status.
+ *  - AdminExpenseOut includes total_paid, outstanding, payment_status.
  */
 
 // ── Line items ────────────────────────────────────────────────────────────────
@@ -51,6 +50,9 @@ export interface ExpenseCreate {
   notes?: string | null;
   additional_charges?: string;    // Decimal as string, default "0.00"
   items: ExpenseItemIn[];
+  recipient_name?: string;
+  recipient_address?: string;
+  recipient_gstin?: string;
 }
 
 export interface ExpenseUpdate {
@@ -88,14 +90,13 @@ interface ExpenseBase {
   attachments: AttachmentOut[];
 }
 
-/** Returned for SITE_OPERATOR — no payment data. */
-export type OperatorExpenseOut = ExpenseBase;
-
 /** Returned for ADMIN — includes payment summary. */
 export interface AdminExpenseOut extends ExpenseBase {
   total_paid: string;
   outstanding: string;
   payment_status: string;
+  supplier_name?: string | null;
+  category_name?: string | null;
 }
 
 // ── Payments ──────────────────────────────────────────────────────────────────

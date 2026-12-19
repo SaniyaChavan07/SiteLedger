@@ -2,7 +2,7 @@
  *  Decimal fields are typed as string because JSON.parse converts them
  *  to strings when FastAPI serialises Decimal. Use formatINR() to display. */
 
-export type { AdminDashboardData, OperatorDashboardData } from './dashboard';
+export type { AdminDashboardData } from './dashboard';
 
 export interface SiteOut {
   id: number;
@@ -10,9 +10,17 @@ export interface SiteOut {
   site_code: string;
   address: string | null;
   site_type_id: number;
+  site_type_name?: string | null;
   budget: string;
   is_active: boolean;
   created_at: string;
+  description: string | null;
+  city: string | null;
+  state: string | null;
+  pin_code: string | null;
+  client_name: string | null;
+  start_date: string | null;
+  expected_completion_date: string | null;
 }
 
 export interface SiteCreate {
@@ -20,12 +28,28 @@ export interface SiteCreate {
   site_code: string;
   address?: string;
   site_type_id: number;
+  description?: string;
+  city?: string;
+  state?: string;
+  pin_code?: string;
+  client_name?: string;
+  start_date?: string;
+  expected_completion_date?: string;
+  budget?: string;
 }
 
 export interface SiteUpdate {
   name?: string;
   address?: string;
   site_type_id?: number;
+  description?: string;
+  city?: string;
+  state?: string;
+  pin_code?: string;
+  client_name?: string;
+  start_date?: string;
+  expected_completion_date?: string;
+  budget?: string;
 }
 
 export interface UserOut {
@@ -37,28 +61,11 @@ export interface UserOut {
   created_at: string;
 }
 
-export interface UserDetailOut extends UserOut {
-  current_assignments: AssignmentOut[];
-  assignment_history: AssignmentOut[];
-}
-
 export interface UserCreate {
   full_name: string;
   email: string;
   password: string;
   role: string;
-}
-
-export interface AssignmentOut {
-  id: number;
-  site_id: number;
-  operator_id: number;
-  assigned_by: number;
-  assigned_at: string;
-  ended_at: string | null;
-  is_active: boolean;
-  site_name?: string | null;
-  operator_name?: string | null;
 }
 
 export interface SupplierSummaryItem {
@@ -102,10 +109,6 @@ export interface TimelineEventOut {
   entity_id: number;
   description: string;
   source: string;
-}
-
-export interface AssignmentCreate {
-  operator_id: number;
 }
 
 export interface SupplierOut {
@@ -173,6 +176,21 @@ export interface BudgetUpdate {
   notes?: string;
 }
 
+export interface SiteFinancialSummaryOut {
+  site_id: number;
+  site_name: string;
+  site_code: string;
+  budget: string;
+  total_expenses: string;
+  total_paid: string;
+  outstanding: string;
+  total_expense_records: number;
+  budget_utilization: string;
+  remaining_budget: string;
+  is_over_budget: boolean;
+  over_budget_amount: string;
+}
+
 // IDs must match seed_reference_data.py insertion order
 export const SITE_TYPES: { id: number; name: string }[] = [
   { id: 1, name: 'Building Construction' },
@@ -184,11 +202,12 @@ export const SITE_TYPES: { id: number; name: string }[] = [
 
 export function formatINR(value: string | number): string {
   const parsed = Number(value);
-  if (isNaN(parsed)) return '₹0.00';
+  if (isNaN(parsed)) return '₹0';
   return new Intl.NumberFormat('en-IN', {
     style: 'currency',
     currency: 'INR',
-    minimumFractionDigits: 2,
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 0,
   }).format(parsed);
 }
 

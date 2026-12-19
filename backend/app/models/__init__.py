@@ -27,7 +27,6 @@ from app.models.expense_approval_event import (  # noqa: F401
 from app.models.payment import Payment  # noqa: F401
 from app.models.attachment import Attachment  # noqa: F401
 from app.models.audit_log import AuditLog  # noqa: F401
-from app.models.notification import Notification  # noqa: F401
 
 __all__ = [
     "User",
@@ -49,5 +48,4 @@ __all__ = [
     "Payment",
     "Attachment",
     "AuditLog",
-    "Notification",
 ]

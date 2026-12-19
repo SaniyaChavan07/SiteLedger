@@ -3,34 +3,21 @@ import { AppLayout } from './AppLayout';
 import {
   IconDashboard,
   IconSites,
-  IconUsers,
-  IconSuppliers,
-  IconCategories,
-  IconExpenses,
-  IconApprovals,
-  IconPayments,
   IconReports,
-  IconActivity,
-  IconAssignments,
-  IconLedger,
+  IconCategories,
+  IconSuppliers,
 } from './icons';
-
-const ADMIN_NAV = [
-  { label: 'Dashboard',  to: '/admin',            icon: <IconDashboard /> },
-  { label: 'Sites',      to: '/admin/sites',      icon: <IconSites /> },
-  { label: 'Users',      to: '/admin/users',      icon: <IconUsers /> },
-  { label: 'Assignments', to: '/admin/assignments', icon: <IconAssignments /> },
-  { label: 'Suppliers',  to: '/admin/suppliers',  icon: <IconSuppliers /> },
-  { label: 'Categories', to: '/admin/categories', icon: <IconCategories /> },
-  { label: 'Expenses',   to: '/admin/expenses',   icon: <IconExpenses /> },
-  { label: 'Approvals',  to: '/admin/approvals',  icon: <IconApprovals /> },
-  { label: 'Payments',   to: '/admin/payments',   icon: <IconPayments /> },
-  { label: 'Payment Ledger', to: '/admin/payments/ledger', icon: <IconLedger /> },
-  { label: 'Reports',    to: '/admin/reports',    icon: <IconReports /> },
-  { label: 'Activity',   to: '/admin/activity',   icon: <IconActivity /> },
-];
+import { useLanguage } from '../i18n/LanguageContext';
 
 export function AdminLayout() {
+  const { t } = useLanguage();
+  const ADMIN_NAV = [
+    { label: t.navDashboard, to: '/admin', icon: <IconDashboard /> },
+    { label: t.navSites, to: '/admin/sites', icon: <IconSites /> },
+    { label: t.navSuppliers, to: '/admin/suppliers', icon: <IconSuppliers /> },
+    { label: t.navReports, to: '/admin/reports', icon: <IconReports /> },
+    { label: t.navCategories, to: '/admin/settings/categories', icon: <IconCategories /> },
+  ];
   return (
     <AppLayout navItems={ADMIN_NAV}>
       <Outlet />

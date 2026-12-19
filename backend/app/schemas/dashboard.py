@@ -5,6 +5,7 @@ All monetary values use Decimal — never float.
 Operator schemas contain ZERO monetary / payment fields by design.
 """
 
+from datetime import date, datetime
 from decimal import Decimal
 
 from pydantic import BaseModel
@@ -63,6 +64,55 @@ class AdminChartsOut(BaseModel):
     supplier_wise_expenses: list[SupplierDataPoint]
     approval_distribution: list[StatusDataPoint]
     monthly_payment_trends: list[MonthlyDataPoint]
+
+
+class SiteCardOut(BaseModel):
+    site_id: int
+    site_name: str
+    site_code: str
+    address: str | None
+    client_name: str | None
+    start_date: date | None
+    expected_completion_date: date | None
+    is_active: bool
+    budget: Decimal
+    total_expenses: Decimal
+    total_paid: Decimal
+    outstanding: Decimal
+    total_expense_records: int
+    budget_utilization: Decimal
+    remaining_budget: Decimal
+    is_over_budget: bool
+    over_budget_amount: Decimal
+
+
+class RecentExpenseOut(BaseModel):
+    expense_id: int
+    expense_number: str
+    site_id: int
+    site_name: str
+    supplier_id: int
+    supplier_name: str
+    total_amount: Decimal
+    approval_status: str
+    created_at: datetime
+    total_paid: Decimal
+    outstanding: Decimal
+
+
+class RecentPaymentOut(BaseModel):
+    payment_id: int
+    payment_date: date
+    amount: Decimal
+    payment_mode: str
+    reference_number: str | None
+    expense_id: int
+    expense_number: str
+    expense_total_amount: Decimal
+    site_id: int
+    site_name: str
+    supplier_id: int
+    supplier_name: str
 
 
 # ── Operator chart data-points (counts only — NO money fields) ────────────────

@@ -33,6 +33,22 @@ from app.models import (
 )
 
 
+CUSTOM_REPORT_FIELDS = {
+    "expense_id": "Expense ID",
+    "expense_number": "Expense Number",
+    "invoice_date": "Invoice Date",
+    "created_at": "Created At",
+    "site": "Site",
+    "supplier": "Supplier",
+    "category": "Category",
+    "subtotal": "Subtotal",
+    "additional_charges": "Additional Charges",
+    "total_amount": "Total Amount",
+    "paid_amount": "Paid Amount",
+    "outstanding": "Outstanding",
+}
+
+
 # ── Shared helpers ─────────────────────────────────────────────────────────────
 
 def _safe_decimal(value) -> Decimal:
@@ -86,24 +102,18 @@ def site_expenses_report(
     current_user_id: int | None = None,
 ) -> list[dict]:
     """
-    Rows: [{site_id, site_name, expense_count, total_amount,
-            approved_total (admin), paid_total (admin), outstanding (admin)}]
-    Financial columns (approved_total, paid_total, outstanding) only included
-    for admins.
+    Rows: [{site_id, site_name, site_budget, expense_count, total_amount,
+            paid_total (admin), outstanding (admin)}]
+    Financial columns only included for admins.
     """
-    # Build the base aggregation over Expense joined to Site
+    from app.models import Budget
+
     q = (
         db.query(
             Site.id.label("site_id"),
             Site.name.label("site_name"),
             func.count(Expense.id).label("expense_count"),
             func.coalesce(func.sum(Expense.total_amount), Decimal("0.00")).label("total_amount"),
-            func.coalesce(
-                func.sum(Expense.total_amount).filter(
-                    Expense.approval_status == ApprovalStatus.APPROVED
-                ),
-                Decimal("0.00"),
-            ).label("approved_total"),
         )
         .join(Expense, Expense.site_id == Site.id)
     )
@@ -125,9 +135,15 @@ def site_expenses_report(
 
     rows = q.all()
 
-    # For admin we also need paid totals — fetch once per site
     result = []
     for row in rows:
+        # Fetch site budget
+        budget_record = db.query(Budget).filter(Budget.site_id == row.site_id).first()
+        site_obj = db.get(Site, row.site_id)
+        budget = _safe_decimal(
+            budget_record.approved_amount if budget_record else (site_obj.budget if site_obj else Decimal("0.00"))
+        )
+
         entry: dict = {
             "site_id": row.site_id,
             "site_name": row.site_name,
@@ -135,9 +151,8 @@ def site_expenses_report(
             "total_amount": _safe_decimal(row.total_amount),
         }
         if is_admin:
-            approved_total = _safe_decimal(row.approved_total)
+            entry["site_budget"] = budget
 
-            # Sum payments for expenses belonging to this site
             paid_raw = (
                 db.query(func.coalesce(func.sum(Payment.amount), Decimal("0.00")))
                 .join(Expense, Expense.id == Payment.expense_id)
@@ -148,21 +163,18 @@ def site_expenses_report(
             if payment_date_to is not None:
                 paid_raw = paid_raw.filter(Payment.payment_date <= payment_date_to)
             paid_total = _safe_decimal(paid_raw.scalar())
+            outstanding = max(_safe_decimal(row.total_amount) - paid_total, Decimal("0.00"))
 
-            outstanding = max(approved_total - paid_total, Decimal("0.00"))
-
-            # Apply payment_status filter post-aggregate
             if payment_status is not None:
                 if payment_status == "PAID" and outstanding > Decimal("0.00"):
                     continue
                 if payment_status == "NOT_PAID" and paid_total > Decimal("0.00"):
                     continue
                 if payment_status == "PARTIALLY_PAID" and not (
-                    Decimal("0.00") < paid_total < approved_total
+                    Decimal("0.00") < paid_total < _safe_decimal(row.total_amount)
                 ):
                     continue
 
-            entry["approved_total"] = approved_total
             entry["paid_total"] = paid_total
             entry["outstanding"] = outstanding
 
@@ -189,10 +201,10 @@ def supplier_expenses_report(
     current_user_id: int | None = None,
 ) -> list[dict]:
     """
-    Rows: [{supplier_id, supplier_name, expense_count, total_amount}]
-    total_amount stripped for operators.
+    Rows: [{supplier_id, supplier_name, expense_count, total_amount,
+            paid_amount (admin), total_outstanding (admin)}]
+    Financial columns stripped for operators.
     """
-    _ = (payment_status, payment_date_from, payment_date_to)
     q = (
         db.query(
             Supplier.id.label("supplier_id"),
@@ -227,7 +239,22 @@ def supplier_expenses_report(
             "expense_count": row.expense_count,
         }
         if is_admin:
-            entry["total_amount"] = _safe_decimal(row.total_amount)
+            total_amount = _safe_decimal(row.total_amount)
+            entry["total_amount"] = total_amount
+
+            # Sum all payments for this supplier's expenses
+            paid_raw = (
+                db.query(func.coalesce(func.sum(Payment.amount), Decimal("0.00")))
+                .join(Expense, Expense.id == Payment.expense_id)
+                .filter(Expense.supplier_id == row.supplier_id)
+            )
+            if payment_date_from is not None:
+                paid_raw = paid_raw.filter(Payment.payment_date >= payment_date_from)
+            if payment_date_to is not None:
+                paid_raw = paid_raw.filter(Payment.payment_date <= payment_date_to)
+            paid_amount = _safe_decimal(paid_raw.scalar())
+            entry["paid_amount"] = paid_amount
+            entry["total_outstanding"] = max(total_amount - paid_amount, Decimal("0.00"))
         result.append(entry)
 
     return result
@@ -507,27 +534,25 @@ def payment_history_report(
 ) -> list[dict]:
     """
     ADMIN ONLY.
-    Rows: [{expense_id, expense_number, site_name, supplier_name,
-            payment_date, payment_mode, amount, reference_number}]
+    Rows: [{payment_id, expense_number, site_name, supplier_name,
+            payment_date, payment_mode, amount}]
     """
     _ = payment_status
     q = (
         db.query(
-            Expense.id.label("expense_id"),
+            Payment.id.label("payment_id"),
             Expense.expense_number.label("expense_number"),
             Site.name.label("site_name"),
             Supplier.name.label("supplier_name"),
             Payment.payment_date.label("payment_date"),
             Payment.payment_mode.label("payment_mode"),
             Payment.amount.label("amount"),
-            Payment.reference_number.label("reference_number"),
         )
         .join(Payment, Payment.expense_id == Expense.id)
         .join(Site, Site.id == Expense.site_id)
         .join(Supplier, Supplier.id == Expense.supplier_id)
     )
 
-    # Common expense-level filters
     if start_date is not None:
         q = q.filter(Expense.created_at >= start_date)
     if end_date is not None:
@@ -541,22 +566,19 @@ def payment_history_report(
     if approval_status is not None:
         q = q.filter(Expense.approval_status == approval_status)
 
-    # Payment-level filters
     q = _apply_payment_date_filters(q, payment_date_from=payment_date_from, payment_date_to=payment_date_to)
-
     q = q.order_by(Payment.payment_date.desc(), Expense.expense_number)
 
     rows = q.all()
     return [
         {
-            "expense_id": row.expense_id,
+            "payment_id": row.payment_id,
             "expense_number": row.expense_number,
             "site_name": row.site_name,
             "supplier_name": row.supplier_name,
             "payment_date": row.payment_date.isoformat() if row.payment_date else None,
             "payment_mode": str(row.payment_mode.value) if hasattr(row.payment_mode, "value") else str(row.payment_mode),
             "amount": _safe_decimal(row.amount),
-            "reference_number": row.reference_number,
         }
         for row in rows
     ]
@@ -656,4 +678,82 @@ def outstanding_payments_report(
             }
         )
 
+    return result
+
+
+# ── Custom administrator report ───────────────────────────────────────────────
+
+def custom_report(
+    db: Session,
+    *,
+    fields: str | None = None,
+    start_date: date | None = None,
+    end_date: date | None = None,
+    site_id: int | None = None,
+    supplier_id: int | None = None,
+    category_id: int | None = None,
+    approval_status: str | None = None,
+    payment_status: str | None = None,
+    payment_date_from: date | None = None,
+    payment_date_to: date | None = None,
+) -> list[dict]:
+    """Return selectable expense-detail columns for an administrator report."""
+    requested = [field.strip() for field in (fields or "").split(",") if field.strip()]
+    selected = [field for field in requested if field in CUSTOM_REPORT_FIELDS]
+    if not selected:
+        selected = [
+            "expense_number",
+            "invoice_date",
+            "site",
+            "supplier",
+            "category",
+            "approval_status",
+            "total_amount",
+            "paid_amount",
+            "outstanding",
+        ]
+
+    q = db.query(Expense)
+    q = _apply_common_filters(
+        q,
+        start_date=start_date,
+        end_date=end_date,
+        site_id=site_id,
+        supplier_id=supplier_id,
+        category_id=category_id,
+        approval_status=approval_status,
+    )
+    if payment_date_from is not None:
+        q = q.filter(Expense.payments.any(Payment.payment_date >= payment_date_from))
+    if payment_date_to is not None:
+        q = q.filter(Expense.payments.any(Payment.payment_date <= payment_date_to))
+
+    result = []
+    for expense in q.order_by(Expense.created_at.desc()).all():
+        paid = _safe_decimal(
+            db.query(func.coalesce(func.sum(Payment.amount), Decimal("0.00")))
+            .filter(Payment.expense_id == expense.id)
+            .scalar()
+        )
+        outstanding = max(_safe_decimal(expense.total_amount) - paid, Decimal("0.00"))
+        status = "PAID" if outstanding == 0 else ("NOT_PAID" if paid == 0 else "PARTIALLY_PAID")
+        if payment_status is not None and status != payment_status:
+            continue
+
+        values = {
+            "expense_id": expense.id,
+            "expense_number": expense.expense_number,
+            "invoice_date": expense.invoice_date.isoformat() if expense.invoice_date else None,
+            "created_at": expense.created_at.isoformat() if expense.created_at else None,
+            "site": expense.site.name if expense.site else None,
+            "supplier": expense.supplier.name if expense.supplier else None,
+            "category": expense.category.name if expense.category else None,
+            "approval_status": str(expense.approval_status.value) if hasattr(expense.approval_status, "value") else str(expense.approval_status),
+            "subtotal": _safe_decimal(expense.subtotal),
+            "additional_charges": _safe_decimal(expense.additional_charges),
+            "total_amount": _safe_decimal(expense.total_amount),
+            "paid_amount": paid,
+            "outstanding": outstanding,
+        }
+        result.append({field: values[field] for field in selected})
     return result

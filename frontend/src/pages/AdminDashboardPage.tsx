@@ -1,81 +1,317 @@
-import { useMemo, useState } from 'react';
-import {
-  Bar,
-  BarChart,
-  CartesianGrid,
-  Cell,
-  Legend,
-  Line,
-  LineChart,
-  Pie,
-  PieChart,
-  ResponsiveContainer,
-  Tooltip,
-  XAxis,
-  YAxis,
-} from 'recharts';
-import { ChartCard, ErrorBanner, PageHeader, StatCard } from '../components';
-import { useAdminCharts, useAdminDashboard } from '../hooks/useAdminDashboard';
-import { formatCurrency } from '../utils/currency';
+import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
+import { ErrorBanner, PageHeader, StatCard } from '../components';
+import { fetchAdminDashboard, fetchAdminSiteCards, fetchRecentExpenses, fetchRecentPayments } from '../api/dashboardApi';
+import type { AdminDashboardData, RecentExpenseData, RecentPaymentData, SiteCardData } from '../types/dashboard';
+import { formatINR } from '../types/models';
+import { useLanguage } from '../i18n/LanguageContext';
 import './DashboardPage.css';
 
-const COLORS = ['#34bfff', '#16a34a', '#f59e0b', '#dc2626', '#a675fa', '#0891b2'];
+const PAGE_SIZE = 10;
+
+function Pagination({
+  page, pages, onPage,
+}: { page: number; pages: number; onPage: (p: number) => void }) {
+  if (pages <= 1) return null;
+  const nums: number[] = [];
+  for (let i = 1; i <= pages; i++) nums.push(i);
+  return (
+    <div className='dash-pagination'>
+      <button className='dash-page-btn' disabled={page === 1} onClick={() => onPage(page - 1)}>‹</button>
+      {nums.map((n) => (
+        <button
+          key={n}
+          className={`dash-page-btn${n === page ? ' dash-page-btn--active' : ''}`}
+          onClick={() => onPage(n)}
+        >{n}</button>
+      ))}
+      <button className='dash-page-btn' disabled={page === pages} onClick={() => onPage(page + 1)}>›</button>
+    </div>
+  );
+}
 
 export function AdminDashboardPage() {
-  const [dateFrom, setDateFrom] = useState('');
-  const [dateTo, setDateTo] = useState('');
-  const filters = useMemo(() => ({
-    date_from: dateFrom || undefined,
-    date_to: dateTo || undefined,
-  }), [dateFrom, dateTo]);
-  const { data, loading, error, reload } = useAdminDashboard(filters);
-  const charts = useAdminCharts(filters);
+  const { t } = useLanguage();
+  const [data, setData] = useState<AdminDashboardData | null>(null);
+  const [sites, setSites] = useState<SiteCardData[]>([]);
+  const [expenses, setExpenses] = useState<RecentExpenseData[]>([]);
+  const [payments, setPayments] = useState<RecentPaymentData[]>([]);
+  const [error, setError] = useState<string | null>(null);
+  const [dismissedWarnings, setDismissedWarnings] = useState<Set<number>>(new Set());
 
-  const stats = [
-    { label: 'Total Sites', value: data?.total_sites ?? '-' },
-    { label: 'Active Sites', value: data?.active_sites ?? '-' },
-    { label: 'Inactive Sites', value: data?.inactive_sites ?? '-' },
-    { label: 'Operators', value: data?.total_operators ?? '-' },
-    { label: 'Pending Approvals', value: data?.pending_approval ?? '-' },
-    { label: 'Approved Total', value: data ? formatCurrency(data.approved_total) : '-' },
-    { label: 'Total Paid', value: data ? formatCurrency(data.total_paid) : '-' },
-    { label: 'Outstanding', value: data ? formatCurrency(data.total_outstanding) : '-', accent: 'danger' as const },
-  ];
-  const chartData = charts.data;
+  const [expensePage, setExpensePage] = useState(1);
+  const [paymentPage, setPaymentPage] = useState(1);
+  const [expenseSearch, setExpenseSearch] = useState('');
+  const [paymentSearch, setPaymentSearch] = useState('');
+
+  async function load() {
+    setError(null);
+    try {
+      const [kpi, siteCards, recentExpenses, recentPayments] = await Promise.all([
+        fetchAdminDashboard(),
+        fetchAdminSiteCards(),
+        fetchRecentExpenses(),
+        fetchRecentPayments(),
+      ]);
+      setData(kpi);
+      setSites(siteCards);
+      setExpenses(recentExpenses);
+      setPayments(recentPayments);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Failed to load dashboard');
+    }
+  }
+
+  useEffect(() => { void load(); }, []);
+
+  const filteredExpenses = expenses.filter((e) =>
+    !expenseSearch ||
+    e.expense_number.toLowerCase().includes(expenseSearch.toLowerCase()) ||
+    e.site_name.toLowerCase().includes(expenseSearch.toLowerCase()) ||
+    e.supplier_name.toLowerCase().includes(expenseSearch.toLowerCase())
+  );
+  const filteredPayments = payments.filter((p) =>
+    !paymentSearch ||
+    p.expense_number.toLowerCase().includes(paymentSearch.toLowerCase()) ||
+    p.site_name.toLowerCase().includes(paymentSearch.toLowerCase()) ||
+    p.supplier_name.toLowerCase().includes(paymentSearch.toLowerCase())
+  );
+
+  const expensePages = Math.max(1, Math.ceil(filteredExpenses.length / PAGE_SIZE));
+  const paymentPages = Math.max(1, Math.ceil(filteredPayments.length / PAGE_SIZE));
+  const pagedExpenses = filteredExpenses.slice((expensePage - 1) * PAGE_SIZE, expensePage * PAGE_SIZE);
+  const pagedPayments = filteredPayments.slice((paymentPage - 1) * PAGE_SIZE, paymentPage * PAGE_SIZE);
+
+  const overBudgetSites = sites.filter((s) => s.is_over_budget && !dismissedWarnings.has(s.site_id));
 
   return (
     <div>
-      <PageHeader title='Dashboard' subtitle='Financial overview across all sites' />
-      {error && <ErrorBanner message={error} onRetry={reload} />}
-      {charts.error && <ErrorBanner message={charts.error} onRetry={charts.reload} />}
-      <div className='dashboard-filters'>
-        <label>From<input type='date' value={dateFrom} onChange={(event) => setDateFrom(event.target.value)} /></label>
-        <label>To<input type='date' value={dateTo} onChange={(event) => setDateTo(event.target.value)} /></label>
-      </div>
+      <PageHeader title={t.dashboard} subtitle={t.financialOverview} />
+      {error && <ErrorBanner message={error} onRetry={() => void load()} />}
+
+      {/* KPI Cards */}
       <div className='dash-stats'>
-        {stats.map((s) => (
-          <StatCard key={s.label} label={s.label} value={loading ? '-' : s.value} accent={s.accent} />
-        ))}
+        <StatCard label={t.totalSites} value={data ? String(data.total_sites) : '-'}/>
+        <StatCard label={t.totalExpenses} value={data ? formatINR(data.total_expenses) : '-'}/>
+        <StatCard label={t.totalPaid} value={data ? formatINR(data.total_paid) : '-'} />
+        <StatCard label={t.outstanding} value={data ? formatINR(data.total_outstanding) : '-'} />
       </div>
-      <div className='dashboard-charts'>
-        <ChartCard title='Expenses by category' summary='Approved and unapproved expenses grouped by category.' empty={!chartData?.expenses_by_category.length}>
-          <ResponsiveContainer><PieChart><Pie data={chartData?.expenses_by_category ?? []} dataKey='total_amount' nameKey='category_name' outerRadius={90}>
-            {(chartData?.expenses_by_category ?? []).map((entry, index) =><Cell key={entry.category_name} fill={COLORS[index % COLORS.length]} />)}
-          </Pie><Tooltip formatter={(value) => formatCurrency(Number(value))} /><Legend /></PieChart></ResponsiveContainer>
-        </ChartCard>
-        <ChartCard title='Monthly expense trend' summary='Monthly totals from the selected period.' empty={!chartData?.monthly_expense_trends.length}>
-          <ResponsiveContainer><LineChart data={chartData?.monthly_expense_trends ?? []}><CartesianGrid strokeDasharray='3 3' /><XAxis dataKey='month' /><YAxis tickFormatter={(value) => `₹${value}`} /><Tooltip formatter={(value) => formatCurrency(Number(value))} /><Line type='monotone' dataKey='total_amount' stroke='#2563eb' /></LineChart></ResponsiveContainer>
-        </ChartCard>
-        <ChartCard title='Site expenditure' summary='Expense totals by site.' empty={!chartData?.site_wise_expenditure.length}>
-          <ResponsiveContainer><BarChart data={chartData?.site_wise_expenditure ?? []}><CartesianGrid strokeDasharray='3 3' /><XAxis dataKey='site_name' /><YAxis tickFormatter={(value) => `₹${value}`} /><Tooltip formatter={(value) => formatCurrency(Number(value))} /><Bar dataKey='total_amount' fill='#46c2fc' /></BarChart></ResponsiveContainer>
-        </ChartCard>
-        <ChartCard title='Approval distribution' summary='Expense counts by approval status.' empty={!chartData?.approval_distribution.length}>
-          <ResponsiveContainer><BarChart data={chartData?.approval_distribution ?? []}><CartesianGrid strokeDasharray='3 3' /><XAxis dataKey='status' /><YAxis /><Tooltip /><Bar dataKey='count' fill='#f59e0b' /></BarChart></ResponsiveContainer>
-        </ChartCard>
-        <ChartCard title='Monthly payments' summary='Recorded payments by month.' empty={!chartData?.monthly_payment_trends.length}>
-          <ResponsiveContainer><LineChart data={chartData?.monthly_payment_trends ?? []}><CartesianGrid strokeDasharray='3 3' /><XAxis dataKey='month' /><YAxis tickFormatter={(value) => `₹${value}`} /><Tooltip formatter={(value) => formatCurrency(Number(value))} /><Line type='monotone' dataKey='total_amount' stroke='#dc2626' /></LineChart></ResponsiveContainer>
-        </ChartCard>
+
+      {/* Over-budget warnings */}
+      {overBudgetSites.map((site) => (
+        <div key={site.site_id} className='over-budget-warning'>
+          <span>
+            ⚠ <strong>{site.site_name}</strong> {t.overBudgetWarning}{' '}
+            <strong style={{ color: 'var(--color-rejected)' }}>{formatINR(site.over_budget_amount)}</strong>
+          </span>
+          <button
+            className='over-budget-warning__close'
+            onClick={() => setDismissedWarnings((prev) => new Set([...prev, site.site_id]))}
+            aria-label={t.dismiss}
+          >✕</button>
+        </div>
+      ))}
+
+      {/* Sites Grid */}
+      <h2 className='dashboard-section-title'>{t.sites}</h2>
+      <div className='site-card-grid'>
+        {sites.map((site) => {
+          const budget = Number(site.budget);
+          const utilization = Number(site.budget_utilization);
+          return (
+            <article className='site-card' key={site.site_id}>
+              {/* Gradient header */}
+              <div className='site-card__header'>
+                <div>
+                  <div className='site-card__name'>{site.site_name}</div>
+                  <span className='site-card__code'>{site.site_code}</span>
+                  {site.address && <div className='site-card__address'>{site.address}</div>}
+                </div>
+                <span className={`site-card__status${site.is_active ? ' site-card__status--active' : ''}`}>
+                  {site.is_active ? t.active : t.inactive}
+                </span>
+              </div>
+
+              {/* Body */}
+              <div className='site-card__body'>
+                <div className='site-card__metrics'>
+                  <div className='site-card__metric'>
+                    <span>{t.totalExpensesLabel}</span>
+                    <strong>{formatINR(site.total_expenses)}</strong>
+                  </div>
+                  <div className='site-card__metric'>
+                    <span>{t.totalPaidLabel}</span>
+                    <strong>{formatINR(site.total_paid)}</strong>
+                  </div>
+                  <div className='site-card__metric'>
+                    <span>{t.outstandingLabel}</span>
+                    <strong style={{ color: Number(site.outstanding) > 0 ? 'var(--color-rejected)' : undefined }}>
+                      {formatINR(site.outstanding)}
+                    </strong>
+                  </div>
+                </div>
+
+                {budget > 0 ? (
+                  <div className='site-card__budget'>
+                    <div className='site-card__budget-labels'>
+                      <span>{t.budgetUtilization}</span>
+                      <span>{Math.round(utilization)}%</span>
+                    </div>
+                    <div className='budget-bar'>
+                      <span style={{
+                        width: `${Math.min(utilization, 100)}%`,
+                        background: site.is_over_budget ? 'linear-gradient(90deg,#dc2626,#f87171)' : undefined,
+                      }} />
+                    </div>
+                    <div className='site-card__budget-sub'>
+                      <span>{formatINR(site.total_expenses)} {t.spent}</span>
+                      <span>{formatINR(site.budget)} {t.budget}</span>
+                    </div>
+                    {site.is_over_budget && (
+                      <div className='site-card__over-budget'>
+                        {t.overBudgetBy} {formatINR(site.over_budget_amount)}
+                      </div>
+                    )}
+                  </div>
+                ) : (
+                  <div className='site-card__no-budget'>{t.noBudget}</div>
+                )}
+              </div>
+
+              <div className='site-card__footer'>
+                <Link to={`/admin/sites/${site.site_id}`} className='site-card__view-btn'>
+                  {t.viewDetails} →
+                </Link>
+              </div>
+            </article>
+          );
+        })}
+        {sites.length === 0 && !error && (
+          <p style={{ color: 'var(--color-text-muted)', fontSize: 'var(--text-sm)' }}>{t.noSites}</p>
+        )}
       </div>
+
+      {/* Recent Expenses */}
+      <section className='dash-table-card'>
+        <div className='dash-table-card__header'>
+          <h2 className='dash-table-card__title'>{t.recentExpenses}</h2>
+          <input
+            className='dash-search'
+            placeholder={t.searchExpenses}
+            value={expenseSearch}
+            onChange={(e) => { setExpenseSearch(e.target.value); setExpensePage(1); }}
+          />
+        </div>
+        <div className='dash-table-wrapper'>
+          <table className='dash-table'>
+            <thead>
+              <tr>
+                <th>{t.expenseNo}</th>
+                <th>{t.date}</th>
+                <th>{t.site}</th>
+                <th>{t.supplier}</th>
+                <th>{t.amount}</th>
+                <th>{t.paid}</th>
+                <th>{t.outstanding}</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody>
+              {pagedExpenses.length === 0 ? (
+                <tr><td colSpan={8} className='dash-table__empty'>{t.noExpenses}</td></tr>
+              ) : pagedExpenses.map((expense) => (
+                <tr key={expense.expense_id}>
+                  <td><code style={{ fontSize: '0.8rem' }}>{expense.expense_number}</code></td>
+                  <td>{new Date(expense.created_at).toLocaleDateString('en-IN')}</td>
+                  <td>{expense.site_name}</td>
+                  <td>{expense.supplier_name}</td>
+                  <td>{formatINR(expense.total_amount)}</td>
+                  <td>{formatINR(expense.total_paid)}</td>
+                  <td style={{ color: Number(expense.outstanding) > 0 ? 'var(--color-rejected)' : undefined }}>
+                    {formatINR(expense.outstanding)}
+                  </td>
+                  <td>
+                    <Link
+                      to={`/admin/sites/${expense.site_id}`}
+                      style={{
+                        fontSize: 'var(--text-xs)',
+                        fontWeight: 'var(--fw-semibold)',
+                        color: 'var(--color-primary)',
+                        padding: '4px 10px',
+                        border: '1px solid var(--color-primary)',
+                        borderRadius: 'var(--radius-sm)',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      {t.view}
+                    </Link>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <Pagination page={expensePage} pages={expensePages} onPage={setExpensePage} />
+      </section>
+
+      {/* Recent Payments */}
+      <section className='dash-table-card'>
+        <div className='dash-table-card__header'>
+          <h2 className='dash-table-card__title'>{t.recentPayments}</h2>
+          <input
+            className='dash-search'
+            placeholder={t.searchPayments}
+            value={paymentSearch}
+            onChange={(e) => { setPaymentSearch(e.target.value); setPaymentPage(1); }}
+          />
+        </div>
+        <div className='dash-table-wrapper'>
+          <table className='dash-table'>
+            <thead>
+              <tr>
+                <th>{t.date}</th>
+                <th>{t.site}</th>
+                <th>{t.expenseNo}</th>
+                <th>{t.supplier}</th>
+                <th>{t.amount}</th>
+                <th>{t.method}</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody>
+              {pagedPayments.length === 0 ? (
+                <tr><td colSpan={7} className='dash-table__empty'>{t.noPayments}</td></tr>
+              ) : pagedPayments.map((payment) => (
+                <tr key={payment.payment_id}>
+                  <td>{new Date(payment.payment_date).toLocaleDateString('en-IN')}</td>
+                  <td>{payment.site_name}</td>
+                  <td><code style={{ fontSize: '0.8rem' }}>{payment.expense_number}</code></td>
+                  <td>{payment.supplier_name}</td>
+                  <td>{formatINR(payment.amount)}</td>
+                  <td>{payment.payment_mode}</td>
+                  <td>
+                    <Link
+                      to={`/admin/sites/${payment.site_id}`}
+                      style={{
+                        fontSize: 'var(--text-xs)',
+                        fontWeight: 'var(--fw-semibold)',
+                        color: 'var(--color-primary)',
+                        padding: '4px 10px',
+                        border: '1px solid var(--color-primary)',
+                        borderRadius: 'var(--radius-sm)',
+                        whiteSpace: 'nowrap',
+                      }}
+                    >
+                      {t.view}
+                    </Link>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <Pagination page={paymentPage} pages={paymentPages} onPage={setPaymentPage} />
+      </section>
     </div>
   );
 }

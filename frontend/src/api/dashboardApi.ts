@@ -3,8 +3,9 @@ import { queryString } from './query';
 import type {
   AdminChartData,
   AdminDashboardData,
-  OperatorChartData,
-  OperatorDashboardData,
+  RecentExpenseData,
+  RecentPaymentData,
+  SiteCardData,
 } from '../types/dashboard';
 
 export interface DashboardFilters {
@@ -23,10 +24,14 @@ export function fetchAdminCharts(filters: DashboardFilters = {}): Promise<AdminC
   return apiFetch(`/api/v1/dashboard/admin/charts${queryString(filters)}`);
 }
 
-export function fetchOperatorDashboard(filters: DashboardFilters = {}): Promise<OperatorDashboardData> {
-  return apiFetch(`/api/v1/dashboard/operator${queryString(filters)}`);
+export function fetchAdminSiteCards(): Promise<SiteCardData[]> {
+  return apiFetch('/api/v1/dashboard/admin/site-cards');
 }
 
-export function fetchOperatorCharts(filters: DashboardFilters = {}): Promise<OperatorChartData> {
-  return apiFetch(`/api/v1/dashboard/operator/charts${queryString(filters)}`);
+export function fetchRecentExpenses(): Promise<RecentExpenseData[]> {
+  return apiFetch('/api/v1/dashboard/admin/recent-expenses');
+}
+
+export function fetchRecentPayments(): Promise<RecentPaymentData[]> {
+  return apiFetch('/api/v1/dashboard/admin/recent-payments');
 }

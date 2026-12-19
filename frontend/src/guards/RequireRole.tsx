@@ -4,8 +4,7 @@ import type { UserRole } from '../types/auth';
 
 interface RequireRoleProps {
   role: UserRole;
-  /** Where to send a user that is authenticated but has the wrong role.
-   *  Defaults to their own dashboard so they are not stuck. */
+  /** Where to send an authenticated user with the wrong role. */
   fallback?: string;
 }
 
@@ -16,7 +15,7 @@ export function RequireRole({ role, fallback }: RequireRoleProps) {
 
   // user is guaranteed non-null here because RequireAuth is the outer guard
   if (!user || user.role !== role) {
-    const dest = fallback ?? (user?.role === 'ADMIN' ? '/admin' : '/operator');
+    const dest = fallback ?? '/login';
     return <Navigate to={dest} replace />;
   }
 

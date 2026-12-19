@@ -1,8 +1,6 @@
 export { Button } from './Button';
 export { Card } from './Card';
 export { PageHeader } from './PageHeader';
-export { StatusBadge } from './StatusBadge';
-export type { ExpenseStatus } from './StatusBadge';
 export { PaymentBadge } from './PaymentBadge';
 export type { PaymentStatus } from './PaymentBadge';
 export { Spinner } from './Spinner';
@@ -17,3 +15,4 @@ export type { Column } from './DataTable';
 export { Pagination } from './Pagination';
 export { TableFilters } from './TableFilters';
 export { ChartCard } from './ChartCard';
+export { BrandLogo } from './BrandLogo';
