@@ -137,7 +137,7 @@ export function AddExpenseModal({ site, onClose, onSuccess }: Props) {
               <FormField id='expense-date' label='Expense Date'>
                 <input type='date' className='form-input' value={expenseDate} onChange={(e) => setExpenseDate(e.target.value)} />
               </FormField>
-              <FormField id='expense-invoice' label='Invoice Number (System Generated)'>
+              <FormField id='expense-invoice' label='Invoice Number'>
                 <input className='form-input' value={supplierInvoice} readOnly />
               </FormField>
             </div>

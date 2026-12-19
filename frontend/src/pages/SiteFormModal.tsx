@@ -176,7 +176,7 @@ export function SiteFormModal({ mode, site, onClose, onSuccess }: SiteFormModalP
           <input className='form-input' value={name} onChange={(e) => setName(e.target.value)} placeholder='e.g. Shree Ram Residency' />
         </FormField>
 
-        <FormField id='sf-code' label='Site Code (auto-generated)' error={errors.site_code}>
+        <FormField id='sf-code' label='Site Code' error={errors.site_code}>
           <input
             className='form-input'
             value={siteCode}
