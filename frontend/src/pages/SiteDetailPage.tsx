@@ -103,7 +103,29 @@ export function SiteDetailPage() {
     }
   }, [numericId, expensePage, expensePageSize]);
 
-  useEffect(() => { void loadAll(); }, [loadAll]);
+  useEffect(() => {
+    let active = true;
+
+    Promise.all([
+      getSite(numericId),
+      getSiteFinancialSummary(numericId),
+      listSiteExpenses(numericId, { page: expensePage, page_size: expensePageSize }),
+    ]).then(([siteData, financialData, expenseData]) => {
+      if (!active) return;
+      setSite(siteData);
+      setFinancial(financialData);
+      setExpenseHistory(expenseData);
+      setLoading(false);
+    }).catch((err) => {
+      if (!active) return;
+      setError(err instanceof Error ? err.message : 'Failed to load site');
+      setLoading(false);
+    });
+
+    return () => {
+      active = false;
+    };
+  }, [numericId, expensePage, expensePageSize]);
 
   async function togglePayments(expense: AdminExpenseOut) {
     if (expandedExpenseId === expense.id) {

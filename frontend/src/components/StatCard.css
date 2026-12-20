@@ -3,12 +3,14 @@
   border: 1px solid var(--color-border);
   border-radius: var(--radius-xl);
   box-shadow: var(--shadow-md);
-  padding: var(--space-6);
+  padding: var(--space-5);
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
   position: relative;
-  overflow: hidden;
+  width: fit-content;
+  max-width: 100%;
+  min-width: 0;
   transition: transform 0.18s ease, box-shadow 0.18s ease;
 }
 .stat-card::before {
@@ -29,14 +31,16 @@
   text-transform: uppercase;
   letter-spacing: 0.07em;
   color: var(--color-text-secondary);
+  white-space: nowrap;
 }
 .stat-card__value {
-  font-size: clamp(var(--text-lg), 2.5vw, var(--text-3xl));
+  font-size: clamp(1.25rem, 2vw, 1.75rem);
   font-weight: var(--fw-bold);
   color: var(--color-text-primary);
   line-height: 1.2;
-  overflow-wrap: anywhere;
-  word-break: break-word;
+  white-space: nowrap;
+  width: max-content;
+  max-width: 100%;
 }
 .stat-card__unit {
   font-size: var(--text-xs);

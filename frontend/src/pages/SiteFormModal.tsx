@@ -87,11 +87,6 @@ export function SiteFormModal({ mode, site, onClose, onSuccess }: SiteFormModalP
     }
   }, [name, mode]);
 
-  // Reset city when state changes
-  useEffect(() => {
-    setCity('');
-  }, [state]);
-
   const cities = state ? (INDIA_STATES[state] ?? []) : [];
 
   function validate() {
@@ -183,7 +178,6 @@ export function SiteFormModal({ mode, site, onClose, onSuccess }: SiteFormModalP
             onChange={(e) => setSiteCode(e.target.value)}
             readOnly={mode === 'edit'}
             disabled={mode === 'edit'}
-            placeholder='Auto-generated from site name'
           />
         </FormField>
 
@@ -241,3 +235,4 @@ export function SiteFormModal({ mode, site, onClose, onSuccess }: SiteFormModalP
     </Modal>
   );
 }
+

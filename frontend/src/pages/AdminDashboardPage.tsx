@@ -62,7 +62,29 @@ export function AdminDashboardPage() {
     }
   }
 
-  useEffect(() => { void load(); }, []);
+  useEffect(() => {
+    let active = true;
+
+    Promise.all([
+      fetchAdminDashboard(),
+      fetchAdminSiteCards(),
+      fetchRecentExpenses(),
+      fetchRecentPayments(),
+    ]).then(([kpi, siteCards, recentExpenses, recentPayments]) => {
+      if (!active) return;
+      setData(kpi);
+      setSites(siteCards);
+      setExpenses(recentExpenses);
+      setPayments(recentPayments);
+      setError(null);
+    }).catch((err) => {
+      if (active) setError(err instanceof Error ? err.message : 'Failed to load dashboard');
+    });
+
+    return () => {
+      active = false;
+    };
+  }, []);
 
   const filteredExpenses = expenses.filter((e) =>
     !expenseSearch ||

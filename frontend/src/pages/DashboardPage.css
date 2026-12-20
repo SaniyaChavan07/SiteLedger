@@ -27,10 +27,16 @@
 
 /* ── KPI stats row ───────────────────────────────────────────────────────── */
 .dash-stats {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
   gap: var(--space-5);
   margin-bottom: var(--space-8);
+}
+
+.dash-stats > .stat-card {
+  flex: 1 1 max-content;
+  min-width: 180px;
 }
 
 /* ── Section title ───────────────────────────────────────────────────────── */
