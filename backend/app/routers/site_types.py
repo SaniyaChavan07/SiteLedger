@@ -22,7 +22,6 @@ def list_site_types(
     db: Annotated[Session, Depends(get_db)],
 ):
     """List all active site types. Used to populate dropdowns."""
-    _ = _current_user
     return (
         db.query(SiteType)
         .filter(SiteType.is_active.is_(True))

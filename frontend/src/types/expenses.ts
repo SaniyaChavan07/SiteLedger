@@ -14,7 +14,6 @@ export interface ExpenseItemIn {
   unit: string;
   quantity: string;   // sent as string; backend receives Decimal
   unit_price: string; // sent as string; backend receives Decimal
-  material_id?: number | null;
 }
 
 export interface ExpenseItemOut {
@@ -24,18 +23,6 @@ export interface ExpenseItemOut {
   quantity: string;
   unit_price: string;
   line_total: string;
-  material_id: number | null;
-}
-
-// ── Attachment ────────────────────────────────────────────────────────────────
-
-export interface AttachmentOut {
-  id: number;
-  expense_id: number;
-  original_filename: string;
-  mime_type: string | null;
-  file_size_bytes: number | null;
-  uploaded_at: string;
 }
 
 // ── Create / Update payloads ──────────────────────────────────────────────────
@@ -44,7 +31,6 @@ export interface ExpenseCreate {
   site_id: number;
   supplier_id: number;
   category_id: number;
-  contract_id?: number | null;
   supplier_invoice_number?: string | null;
   invoice_date?: string | null;   // ISO date string YYYY-MM-DD
   notes?: string | null;
@@ -58,7 +44,6 @@ export interface ExpenseCreate {
 export interface ExpenseUpdate {
   supplier_id?: number | null;
   category_id?: number | null;
-  contract_id?: number | null;
   supplier_invoice_number?: string | null;
   invoice_date?: string | null;
   notes?: string | null;
@@ -74,7 +59,6 @@ interface ExpenseBase {
   site_id: number;
   supplier_id: number;
   category_id: number;
-  contract_id: number | null;
   created_by: number;
   supplier_invoice_number: string | null;
   invoice_date: string | null;
@@ -87,7 +71,6 @@ interface ExpenseBase {
   updated_at: string;
   submitted_at: string | null;
   items: ExpenseItemOut[];
-  attachments: AttachmentOut[];
 }
 
 /** Returned for ADMIN — includes payment summary. */
@@ -134,17 +117,4 @@ export interface InitialPaymentIn {
   payment_date?: string | null;
   reference_number?: string | null;
   notes?: string | null;
-}
-
-// ── Approval events ───────────────────────────────────────────────────────────
-
-export interface ApprovalEventOut {
-  id: number;
-  expense_id: number;
-  admin_id: number;
-  decision: string;
-  reason: string | null;
-  payment_mode: string | null;
-  payment_amount: string | null;
-  created_at: string;
 }

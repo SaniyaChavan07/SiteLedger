@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ErrorBanner, PageHeader, StatCard } from '../components';
-import { fetchAdminDashboard, fetchAdminSiteCards, fetchRecentExpenses, fetchRecentPayments } from '../api/dashboardApi';
+import { fetchAdminDashboardPage } from '../api/dashboardApi';
 import type { AdminDashboardData, RecentExpenseData, RecentPaymentData, SiteCardData } from '../types/dashboard';
 import { formatINR } from '../types/models';
 import { useLanguage } from '../i18n/LanguageContext';
@@ -47,16 +47,11 @@ export function AdminDashboardPage() {
   async function load() {
     setError(null);
     try {
-      const [kpi, siteCards, recentExpenses, recentPayments] = await Promise.all([
-        fetchAdminDashboard(),
-        fetchAdminSiteCards(),
-        fetchRecentExpenses(),
-        fetchRecentPayments(),
-      ]);
-      setData(kpi);
-      setSites(siteCards);
-      setExpenses(recentExpenses);
-      setPayments(recentPayments);
+      const dashboard = await fetchAdminDashboardPage();
+      setData(dashboard.overview);
+      setSites(dashboard.site_cards);
+      setExpenses(dashboard.recent_expenses);
+      setPayments(dashboard.recent_payments);
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Failed to load dashboard');
     }
@@ -65,17 +60,12 @@ export function AdminDashboardPage() {
   useEffect(() => {
     let active = true;
 
-    Promise.all([
-      fetchAdminDashboard(),
-      fetchAdminSiteCards(),
-      fetchRecentExpenses(),
-      fetchRecentPayments(),
-    ]).then(([kpi, siteCards, recentExpenses, recentPayments]) => {
+    fetchAdminDashboardPage().then((dashboard) => {
       if (!active) return;
-      setData(kpi);
-      setSites(siteCards);
-      setExpenses(recentExpenses);
-      setPayments(recentPayments);
+      setData(dashboard.overview);
+      setSites(dashboard.site_cards);
+      setExpenses(dashboard.recent_expenses);
+      setPayments(dashboard.recent_payments);
       setError(null);
     }).catch((err) => {
       if (active) setError(err instanceof Error ? err.message : 'Failed to load dashboard');

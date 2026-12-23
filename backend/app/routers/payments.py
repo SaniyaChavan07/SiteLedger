@@ -127,7 +127,6 @@ def list_payments(
     Return all payment records for an expense.
     Admin only — operators must never receive payment history.
     """
-    _ = _admin
     expense = db.get(Expense, expense_id)
     if expense is None:
         raise HTTPException(status_code=404, detail="Expense not found")
@@ -165,8 +164,6 @@ def list_all_payments(
              payment_mode, payment_date_from/to.
     Sort allowlist: payment_date, amount, id.
     """
-    _ = _admin
-
     stmt = select(Payment)
 
     # Join to Expense when site_id or supplier_id filter is applied

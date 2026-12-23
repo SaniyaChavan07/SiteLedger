@@ -124,8 +124,6 @@ class TimelineEventOut(BaseModel):
 
     Sources:
     - 'audit_log'  → row from the append-only AuditLog table.
-    - 'derived'    → synthesized from SiteAssignment / ExpenseApprovalEvent
-                     rows (assignment starts/ends, approval decisions).
     """
     event_time: datetime
     event_type: str

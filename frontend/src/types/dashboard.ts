@@ -71,3 +71,10 @@ export interface RecentPaymentData {
   supplier_name: string;
 }
 
+export interface AdminDashboardPageData {
+  overview: AdminDashboardData;
+  site_cards: SiteCardData[];
+  recent_expenses: RecentExpenseData[];
+  recent_payments: RecentPaymentData[];
+}
+

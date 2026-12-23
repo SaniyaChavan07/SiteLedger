@@ -13,12 +13,10 @@ export {
   createExpense,
   updateExpense,
   submitExpense,
-  downloadAttachment,
   listPendingExpenses,
   getAdminExpense,
   approveExpense,
   returnExpense,
   rejectExpense,
-  getApprovalHistory,
 } from './expenseApi';
 export { recordPayment, listPayments } from './paymentApi';
