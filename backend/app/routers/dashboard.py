@@ -10,6 +10,7 @@ from app.db.session import get_db
 from app.dependencies import AdminUser
 from app.schemas.dashboard import (
     AdminChartsOut,
+    AdminDashboardPageOut,
     RecentExpenseOut,
     RecentPaymentOut,
     SiteCardOut,
@@ -53,6 +54,20 @@ def admin_dashboard(
     filters: FiltersDep,
 ):
     return AdminDashboardOut(**admin_kpi(db, filters))
+
+
+@router.get("/admin/consolidated", response_model=AdminDashboardPageOut)
+def admin_dashboard_consolidated(
+    _admin: AdminUser,
+    db: Annotated[Session, Depends(get_db)],
+    filters: FiltersDep,
+):
+    return AdminDashboardPageOut(
+        overview=AdminDashboardOut(**admin_kpi(db, filters)),
+        site_cards=[SiteCardOut(**card) for card in site_financial_cards(db)],
+        recent_expenses=[RecentExpenseOut(**expense) for expense in recent_expenses(db)],
+        recent_payments=[RecentPaymentOut(**payment) for payment in recent_payments(db)],
+    )
 
 
 @router.get("/admin/site-cards", response_model=list[SiteCardOut])

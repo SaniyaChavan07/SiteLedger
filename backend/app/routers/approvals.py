@@ -23,15 +23,12 @@ from app.db.session import get_db
 from app.dependencies import AdminUser
 from app.models import (
     Expense,
-    ExpenseApprovalEvent,
     Payment,
     ApprovalStatus,
-    ApprovalDecision,
     PaymentMode,
 )
 from app.schemas.expenses import (
     AdminExpenseOut,
-    ApprovalEventOut,
     ApproveRequest,
     RejectRequest,
     ReturnRequest,
@@ -98,10 +95,6 @@ def submit_expense(
             detail=f"Cannot submit an expense with status {expense.approval_status.value}",
         )
 
-    # Must have at least one line item
-    if not expense.items:
-        raise HTTPException(status_code=400, detail="Expense must have at least one line item")
-
     expense.approval_status = ApprovalStatus.SUBMITTED
     expense.submitted_at = datetime.now(timezone.utc)
     audit_service.log(
@@ -140,8 +133,6 @@ def list_pending_expenses(
     Filters: site_id, supplier_id, submitted_at date range, approval_status.
     Sort allowlist: submitted_at, id.
     """
-    _ = _admin
-
     # Default to SUBMITTED; allow override for other statuses
     if approval_status is not None:
         try:
@@ -236,17 +227,6 @@ def approve_expense(
         db.add(payment_record)
         db.flush()  # get payment_record.id
 
-    # Approval event — records payment_mode/amount if initial payment was made
-    event = ExpenseApprovalEvent(
-        expense_id=expense.id,
-        admin_id=admin.id,
-        decision=ApprovalDecision.APPROVED,
-        reason=None,
-        payment_mode=PaymentMode(payload.initial_payment.payment_method) if payload.initial_payment else None,
-        payment_amount=payload.initial_payment.amount if payload.initial_payment else None,
-    )
-    db.add(event)
-
     expense.approval_status = ApprovalStatus.APPROVED
     audit_service.log(
         db,
@@ -278,12 +258,6 @@ def return_expense(
             detail=f"Cannot return an expense with status {expense.approval_status.value}",
         )
 
-    db.add(ExpenseApprovalEvent(
-        expense_id=expense.id,
-        admin_id=admin.id,
-        decision=ApprovalDecision.RETURNED,
-        reason=payload.reason,
-    ))
     expense.approval_status = ApprovalStatus.RETURNED
     audit_service.log(
         db,
@@ -315,12 +289,6 @@ def reject_expense(
             detail=f"Cannot reject an expense with status {expense.approval_status.value}",
         )
 
-    db.add(ExpenseApprovalEvent(
-        expense_id=expense.id,
-        admin_id=admin.id,
-        decision=ApprovalDecision.REJECTED,
-        reason=payload.reason,
-    ))
     expense.approval_status = ApprovalStatus.REJECTED
     audit_service.log(
         db,
@@ -334,19 +302,5 @@ def reject_expense(
     db.commit()
     db.refresh(expense)
     return _serialize_for_admin(expense, db)
-
-
-# ── D. Approval history ───────────────────────────────────────────────────────
-
-@router.get("/{expense_id}/approval-history", response_model=list[ApprovalEventOut])
-def get_approval_history(
-    expense_id: int,
-    _admin: AdminUser,
-    db: Annotated[Session, Depends(get_db)],
-):
-    """Return the full approval event log for an expense. Admin only."""
-    _ = _admin
-    expense = _get_expense_or_404(db, expense_id)
-    return expense.approval_events
 
 

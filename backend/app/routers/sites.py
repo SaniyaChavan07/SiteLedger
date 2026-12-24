@@ -10,20 +10,17 @@ from sqlalchemy.orm import Session
 from app.db.session import get_db
 from app.dependencies import AdminUser, CurrentUser, check_site_access
 from app.models import (
-    ApprovalDecision,
     ApprovalStatus,
     AuditLog,
     Budget,
     Expense,
-    ExpenseApprovalEvent,
     Payment,
     Site,
     SiteType,
     Supplier,
     ExpenseCategory,
-    UserRole,
 )
-from app.schemas.expenses import AdminExpenseOut, OperatorExpenseOut
+from app.schemas.expenses import AdminExpenseOut
 from app.schemas.pagination import PaginatedResponse
 from app.schemas.sites import (
     SiteCreate,
@@ -280,7 +277,7 @@ def delete_site(
     admin: AdminUser,
     db: Annotated[Session, Depends(get_db)],
 ):
-    from app.models import Budget, ExpenseApprovalEvent, Payment, SiteAssignment
+    from app.models import Budget, Payment
 
     site = db.get(Site, site_id)
     if site is None:
@@ -289,35 +286,21 @@ def delete_site(
     site_name = site.name
     site_code = site.site_code
 
-    # Get all expense IDs for this site
     expense_ids = list(db.scalars(
         select(Expense.id).where(Expense.site_id == site_id)
     ).all())
 
     if expense_ids:
-        # Must delete payments before expenses (RESTRICT FK)
         db.query(Payment).filter(
             Payment.expense_id.in_(expense_ids)
         ).delete(synchronize_session=False)
 
-        # Must delete approval events before expenses (RESTRICT FK)
-        db.query(ExpenseApprovalEvent).filter(
-            ExpenseApprovalEvent.expense_id.in_(expense_ids)
-        ).delete(synchronize_session=False)
-
-        # Delete expenses — items and attachments cascade automatically
         db.query(Expense).filter(
             Expense.site_id == site_id
         ).delete(synchronize_session=False)
 
-    # Delete budgets (RESTRICT FK on site_id)
     db.query(Budget).filter(
         Budget.site_id == site_id
-    ).delete(synchronize_session=False)
-
-    # Delete site assignments (RESTRICT FK on site_id)
-    db.query(SiteAssignment).filter(
-        SiteAssignment.site_id == site_id
     ).delete(synchronize_session=False)
 
     audit_service.log(
@@ -347,7 +330,6 @@ def get_site_summary(
     no Python iteration over unbounded row sets. Financial figures must never
     be exposed to site operators.
     """
-    _ = _admin
     site = db.get(Site, site_id)
     if site is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Site not found")
@@ -479,7 +461,6 @@ def get_site_financial_summary(
     - is_over_budget: total_expenses > budget.
     - over_budget_amount: max(total_expenses - budget, 0).
     """
-    _ = _admin
     site = db.get(Site, site_id)
     if site is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Site not found")
@@ -548,11 +529,8 @@ def _admin_expense_out(expense: Expense, db: Session) -> AdminExpenseOut:
     data.total_paid = total_paid
     data.outstanding = outstanding
     data.payment_status = derive_payment_status(total_paid, expense.total_amount)
-    # Include supplier name for display in payment history
-    supplier = db.get(Supplier, expense.supplier_id)
-    data.supplier_name = supplier.name if supplier else None
-    category = db.get(ExpenseCategory, expense.category_id)
-    data.category_name = category.name if category else None
+    data.supplier_name = expense.supplier.name if expense.supplier else None
+    data.category_name = expense.category.name if expense.category else None
     return data
 
 
@@ -616,16 +594,7 @@ def site_expense_history(
     )
 
 
-# ── Site activity timeline (task 3.1) ─────────────────────────────────────────
-
-_ASSIGNED_EVENT = "ASSIGNMENT_STARTED"
-_ASSIGNMENT_ENDED_EVENT = "ASSIGNMENT_ENDED"
-_DECISION_EVENT = {
-    ApprovalDecision.APPROVED: "EXPENSE_APPROVED",
-    ApprovalDecision.RETURNED: "EXPENSE_RETURNED",
-    ApprovalDecision.REJECTED: "EXPENSE_REJECTED",
-}
-
+# ── Site activity timeline ─────────────────────────────────────────────────────
 
 def _actor_name(user) -> str:
     if user is None:
@@ -634,17 +603,13 @@ def _actor_name(user) -> str:
 
 
 def _timeline_from_audit_logs(
-    db: Session, site_id: int, expense_ids: list[int], assignment_ids: list[int]
+    db: Session, site_id: int, expense_ids: list[int]
 ) -> list[TimelineEventOut]:
     """
-    AuditLog rows relevant to the site:
-    - entity_type 'site' AND entity_id == site_id, or
-    - entity_type 'expense'/'expense_item' AND entity_id in the site's
-      expense ids, or
-    - entity_type 'assignment'/'site_assignment' AND entity_id in the
-      site's assignment ids, or
-    - metadata_json.site_id == site_id (covers entries logged with the
-      site only in metadata).
+    Return AuditLog rows relevant to the site:
+    - entity_type 'site' with entity_id == site_id
+    - entity_type 'expense' with entity_id in this site's expense IDs
+    - metadata_json.site_id == site_id
     """
     entity_matches = [
         (AuditLog.entity_type == "site", AuditLog.entity_id == site_id),
@@ -656,14 +621,6 @@ def _timeline_from_audit_logs(
                 AuditLog.entity_id.in_(expense_ids),
             )
         )
-    if assignment_ids:
-        entity_matches.append(
-            (
-                AuditLog.entity_type.in_(("assignment", "site_assignment")),
-                AuditLog.entity_id.in_(assignment_ids),
-            )
-        )
-    # PostgreSQL JSON: text extraction of metadata site_id.
     metadata_match = func.json_extract_path_text(
         AuditLog.metadata_json, "site_id"
     ) == str(site_id)
@@ -690,55 +647,6 @@ def _timeline_from_audit_logs(
     ]
 
 
-def _timeline_from_assignments(
-    db: Session, site: Site
-) -> list[TimelineEventOut]:
-    """Derive ASSIGNMENT_STARTED / ASSIGNMENT_ENDED from SiteAssignment rows."""
-    from app.models import User
-
-    events: list[TimelineEventOut] = []
-    assignments = (
-        db.scalars(
-            select(SiteAssignment)
-            .where(SiteAssignment.site_id == site.id)
-            .order_by(SiteAssignment.assigned_at)
-        )
-        .unique()
-        .all()
-    )
-    for a in assignments:
-        operator = db.get(User, a.operator_id)
-        assigning_admin = db.get(User, a.assigned_by)
-        operator_name = (
-            operator.full_name if operator and operator.full_name else f"User #{a.operator_id}"
-        )
-        admin_name = assigning_admin.full_name if assigning_admin else "System"
-        events.append(
-            TimelineEventOut(
-                event_time=a.assigned_at,
-                event_type=_ASSIGNED_EVENT,
-                actor_description=admin_name,
-                entity_type="assignment",
-                entity_id=a.id,
-                description=f"Operator {operator_name} assigned to site {site.name}",
-                source="derived",
-            )
-        )
-        if a.ended_at is not None:
-            events.append(
-                TimelineEventOut(
-                    event_time=a.ended_at,
-                    event_type=_ASSIGNMENT_ENDED_EVENT,
-                    actor_description=admin_name,
-                    entity_type="assignment",
-                    entity_id=a.id,
-                    description=f"Operator {operator_name} unassigned from site {site.name}",
-                    source="derived",
-                )
-            )
-    return events
-
-
 @router.get("/{site_id}/activity", response_model=PaginatedResponse[TimelineEventOut])
 def site_activity_timeline(
     site_id: int,
@@ -751,15 +659,9 @@ def site_activity_timeline(
 
     Sources, merged and sorted by event_time desc:
     (a) AuditLog entries scoped to this site (entity or metadata match),
-    (b) SiteAssignment rows → derived ASSIGNMENT_STARTED / ASSIGNMENT_ENDED,
-    (c) ExpenseApprovalEvent rows for this site's expenses → derived
-        EXPENSE_APPROVED / EXPENSE_RETURNED / EXPENSE_REJECTED.
-
-    The union is assembled in Python: every source query is bounded by
-    the site's own data (one site's expenses, assignments, approvals),
+    The union is assembled in Python, bounded by this site's own data.
     so this is not an unbounded table scan.
     """
-    _ = _admin
     site = db.get(Site, site_id)
     if site is None:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Site not found")
@@ -767,54 +669,11 @@ def site_activity_timeline(
     expense_ids = list(
         db.scalars(select(Expense.id).where(Expense.site_id == site.id)).all()
     )
-    assignment_ids = list(
-        db.scalars(
-            select(SiteAssignment.id).where(SiteAssignment.site_id == site.id)
-        ).all()
-    )
 
     events: list[TimelineEventOut] = []
     events.extend(
-        _timeline_from_audit_logs(db, site.id, expense_ids, assignment_ids)
+        _timeline_from_audit_logs(db, site.id, expense_ids)
     )
-
-    # (b) assignments
-    events.extend(_timeline_from_assignments(db, site))
-
-    # (c) approval events on this site's expenses
-    if expense_ids:
-        approval_events = (
-            db.scalars(
-                select(ExpenseApprovalEvent)
-                .where(ExpenseApprovalEvent.expense_id.in_(expense_ids))
-                .order_by(ExpenseApprovalEvent.created_at)
-            )
-            .unique()
-            .all()
-        )
-        from app.models import User as _User
-
-        for event in approval_events:
-            admin_user = db.get(_User, event.admin_id)
-            events.append(
-                TimelineEventOut(
-                    event_time=event.created_at,
-                    event_type=_DECISION_EVENT.get(
-                        event.decision,
-                        f"EXPENSE_{event.decision.value}"
-                        if hasattr(event.decision, "value")
-                        else "EXPENSE_DECIDED",
-                    ),
-                    actor_description=admin_user.full_name if admin_user else "System",
-                    entity_type="expense",
-                    entity_id=event.expense_id,
-                    description=(
-                        f"Expense #{event.expense_id} {event.decision.value.lower()}"
-                        + (f": {event.reason}" if event.reason else "")
-                    ),
-                    source="derived",
-                )
-            )
 
     # Unified ordering: newest first, id as deterministic tiebreaker.
     events.sort(key=lambda e: e.event_time, reverse=True)

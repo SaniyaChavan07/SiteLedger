@@ -51,7 +51,6 @@ def get_budget(
     _admin: AdminUser,
     db: Annotated[Session, Depends(get_db)],
 ):
-    _ = _admin
     site = db.get(Site, site_id)
     if site is None:
         raise HTTPException(status_code=404, detail="Site not found")

@@ -30,8 +30,6 @@ import {
   approveExpense,
   returnExpense,
   rejectExpense,
-  getApprovalHistory,
-  downloadAttachment,
 } from '../../api/expenseApi';
 import { listPayments } from '../../api/paymentApi';
 import { listSuppliers } from '../../api/supplierApi';
@@ -40,23 +38,13 @@ import { listSites } from '../../api/siteApi';
 import { listUsers } from '../../api/userApi';
 import type {
   AdminExpenseOut,
-  ApprovalEventOut,
-  AttachmentOut,
   PaymentOut,
   InitialPaymentIn,
 } from '../../types/expenses';
 import type { SupplierOut, CategoryOut, SiteOut, UserOut } from '../../types/models';
 import { formatINR, formatDate } from '../../types/models';
-import { attachmentFileIcon, formatAttachmentSize } from './expenseHelpers';
 import './ExpenseDetailPage.css';
 import '../ManagementPage.css';
-
-const DECISION_LABEL: Record<string, string> = {
-  APPROVED: 'Approved',
-  RETURNED: 'Returned',
-  REJECTED: 'Rejected',
-  SUBMITTED: 'Submitted',
-};
 
 const PAYMENT_METHODS = [
   { value: 'CASH',          label: 'Cash' },
@@ -80,7 +68,6 @@ export function AdminExpenseReviewPage() {
   const expenseId = Number(id);
 
   const [expense, setExpense] = useState<AdminExpenseOut | null>(null);
-  const [history, setHistory] = useState<ApprovalEventOut[]>([]);
   const [payments, setPayments] = useState<PaymentOut[]>([]);
   const [paymentsError, setPaymentsError] = useState<string | null>(null);
   const [suppliers, setSuppliers] = useState<SupplierOut[]>([]);
@@ -116,14 +103,9 @@ export function AdminExpenseReviewPage() {
 
   const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
-  // Download
-  const [downloadingId, setDownloadingId] = useState<number | null>(null);
-  const [downloadError, setDownloadError] = useState<string | null>(null);
-
   const fetchReviewData = useCallback(async () => {
-    const [exp, hist, sups, cats, sts, usrs] = await Promise.all([
+    const [exp, sups, cats, sts, usrs] = await Promise.all([
       getAdminExpense(expenseId),
-      getApprovalHistory(expenseId),
       listSuppliers(),
       listCategories(),
       listSites(),
@@ -141,12 +123,11 @@ export function AdminExpenseReviewPage() {
       }
     }
 
-    return { exp, hist, sups, cats, sts, usrs, pmts, paymentLoadError };
+    return { exp, sups, cats, sts, usrs, pmts, paymentLoadError };
   }, [expenseId]);
 
   const applyReviewData = useCallback((data: Awaited<ReturnType<typeof fetchReviewData>>) => {
     setExpense(data.exp);
-    setHistory(data.hist);
     setSuppliers(data.sups);
     setCategories(data.cats);
     setSites(data.sts);
@@ -279,18 +260,6 @@ export function AdminExpenseReviewPage() {
     }
   }
 
-  async function handleDownload(att: AttachmentOut) {
-    setDownloadingId(att.id);
-    setDownloadError(null);
-    try {
-      await downloadAttachment(att.id);
-    } catch (err) {
-      setDownloadError(err instanceof Error ? err.message : 'Download failed');
-    } finally {
-      setDownloadingId(null);
-    }
-  }
-
   if (!Number.isSafeInteger(expenseId) || expenseId <= 0) {
     return <ErrorBanner message='Invalid expense ID.' />;
   }
@@ -313,13 +282,6 @@ export function AdminExpenseReviewPage() {
 
   const isSubmitted = expense.approval_status === 'SUBMITTED';
   const isApproved = expense.approval_status === 'APPROVED';
-
-  const decisionColor: Record<string, string> = {
-    APPROVED: 'var(--color-approved)',
-    RETURNED: 'var(--color-returned)',
-    REJECTED: 'var(--color-rejected)',
-    SUBMITTED: 'var(--color-submitted)',
-  };
 
   return (
     <div className='mgmt-page'>
@@ -478,7 +440,7 @@ export function AdminExpenseReviewPage() {
                   {expense.items.map((item) => (
                     <tr key={item.id}>
                       <td style={{ fontSize: 'var(--text-sm)' }}>{item.item_name}</td>
-                      <td style={{ fontSize: 'var(--text-sm)' }}>{item.unit}</td>
+                      <td style={{ fontSize: 'var(--text-sm)' }}>{item.unit || '-'}</td>
                       <td style={{ textAlign: 'right', fontSize: 'var(--text-sm)' }}>{item.quantity}</td>
                       <td style={{ textAlign: 'right', fontSize: 'var(--text-sm)' }}>{formatINR(item.unit_price)}</td>
                       <td style={{ textAlign: 'right', fontWeight: 600, fontSize: 'var(--text-sm)' }}>{formatINR(item.line_total)}</td>
@@ -585,103 +547,6 @@ export function AdminExpenseReviewPage() {
           </div>
         )}
 
-        {/* Attachments */}
-        {expense.attachments.length > 0 && (
-          <div className='detail-section'>
-            <div className='detail-section__header'>
-              <span className='detail-section__title'>
-                Supplier Bills &amp; Attachments ({expense.attachments.length})
-              </span>
-            </div>
-            <div className='detail-section__body'>
-              {downloadError && (
-                <div style={{
-                  color: 'var(--color-rejected)',
-                  fontSize: 'var(--text-sm)',
-                  padding: 'var(--space-3)',
-                  background: 'var(--color-rejected-bg)',
-                  borderRadius: 'var(--radius-sm)',
-                  marginBottom: 'var(--space-4)',
-                }}>
-                  {downloadError}
-                </div>
-              )}
-              <div className='attachment-list'>
-                {expense.attachments.map((att) => (
-                  <div key={att.id} className='attachment-item'>
-                    <div className='attachment-item__info'>
-                      <span className='attachment-item__icon'>{attachmentFileIcon(att.mime_type)}</span>
-                      <div>
-                        <div className='attachment-item__name'>{att.original_filename}</div>
-                        <div className='attachment-item__size'>
-                          {formatAttachmentSize(att.file_size_bytes)} · {formatDate(att.uploaded_at)}
-                        </div>
-                      </div>
-                    </div>
-                    <Button
-                      variant='secondary'
-                      size='sm'
-                      disabled={downloadingId === att.id}
-                      onClick={() => void handleDownload(att)}
-                    >
-                      {downloadingId === att.id ? <Spinner size={14} /> : 'Download'}
-                    </Button>
-                  </div>
-                ))}
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* Approval History */}
-        <div className='detail-section'>
-          <div className='detail-section__header'>
-            <span className='detail-section__title'>
-              Approval History ({history.length})
-            </span>
-          </div>
-          <div style={{ overflowX: 'auto' }}>
-            {history.length === 0 ? (
-              <p style={{ padding: 'var(--space-5) var(--space-6)', color: 'var(--color-text-muted)', fontSize: 'var(--text-sm)' }}>
-                No approval events yet.
-              </p>
-            ) : (
-              <table className='history-table'>
-                <thead>
-                  <tr>
-                    <th>Date</th>
-                    <th>Admin</th>
-                    <th>Decision</th>
-                    <th>Reason / Note</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {history.map((ev) => {
-                    const admin = users.find((u) => u.id === ev.admin_id);
-                    return (
-                      <tr key={ev.id}>
-                        <td style={{ whiteSpace: 'nowrap' }}>{formatDate(ev.created_at)}</td>
-                        <td>{admin ? admin.full_name : 'Admin #' + ev.admin_id}</td>
-                        <td>
-                          <span style={{ color: decisionColor[ev.decision] ?? 'inherit', fontWeight: 600 }}>
-                            {DECISION_LABEL[ev.decision] ?? ev.decision}
-                          </span>
-                        </td>
-                        <td className='reason-cell'>
-                          {ev.reason
-                            ? ev.reason
-                            : ev.payment_amount
-                              ? 'Initial payment: ' + formatINR(ev.payment_amount) + ' (' + (ev.payment_mode ?? '') + ')'
-                              : '—'}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            )}
-          </div>
-        </div>
       </div>
 
       {/* Approve modal — with optional initial payment */}

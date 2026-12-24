@@ -53,6 +53,7 @@ export function AddExpenseModal({ site, onClose, onSuccess }: Props) {
   const selectedSupplier = suppliers.find((s) => String(s.id) === supplierId);
   useEffect(() => {
     if (selectedSupplier) {
+      // eslint-disable-next-line react-hooks/set-state-in-effect
       setRecipientName(selectedSupplier.name);
       setRecipientAddress(selectedSupplier.address ?? '');
       setRecipientGstin(selectedSupplier.gstin ?? '');
@@ -60,7 +61,7 @@ export function AddExpenseModal({ site, onClose, onSuccess }: Props) {
   }, [supplierId, selectedSupplier]);
 
   const indicativeTotal = items.reduce((sum, item) =>
-    sum + (Number(item.quantity) || 0) * (Number(item.unit_price) || 0), 0);
+    sum + (Number(item.quantity) || 1) * (Number(item.unit_price) || 0), 0);
 
   function scrollToTop() {
     formRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -73,12 +74,15 @@ export function AddExpenseModal({ site, onClose, onSuccess }: Props) {
       scrollToTop();
       return;
     }
-    if (items.length === 0 || items.some((item) =>
-      !item.item_name.trim() || !item.unit.trim() ||
-      !item.quantity || Number(item.quantity) <= 0 ||
-      !item.unit_price || Number(item.unit_price) < 0
-    )) {
-      setError('Add at least one valid line item with name, unit, quantity and rate');
+    const validItems = items.map((item) => ({
+      ...item,
+      item_name: item.item_name.trim() || 'Other',
+      unit: item.unit ?? '',
+      quantity: item.quantity.trim() !== '' ? item.quantity : '1',
+      unit_price: item.unit_price.trim() !== '' ? item.unit_price : '0',
+    }));
+    if (validItems.some((item) => Number(item.quantity) <= 0 || Number(item.unit_price) < 0)) {
+      setError('Quantity must be greater than zero and rate cannot be negative');
       scrollToTop();
       return;
     }
@@ -95,7 +99,7 @@ export function AddExpenseModal({ site, onClose, onSuccess }: Props) {
         recipient_name: recipientName || undefined,
         recipient_address: recipientAddress || undefined,
         recipient_gstin: recipientGstin || undefined,
-        items,
+        items: validItems,
       });
       void expense; // used for side-effect only
       setSaved(true);
@@ -228,7 +232,7 @@ export function AddExpenseModal({ site, onClose, onSuccess }: Props) {
               <Button
                 variant='secondary'
                 size='sm'
-                onClick={() => setItems([...items, { item_name: '', unit: '', quantity: '', unit_price: '' }])}
+                onClick={() => setItems((current) => [...current, { item_name: '', unit: '', quantity: '1', unit_price: '0' }])}
               >
                 + Add Line Item
               </Button>

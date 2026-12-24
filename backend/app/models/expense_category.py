@@ -8,7 +8,6 @@ from app.db.session import Base
 
 if TYPE_CHECKING:
     from app.models.expense import Expense
-    from app.models.material import Material
     from app.models.site_type import SiteType
 
 
@@ -41,7 +40,6 @@ class ExpenseCategory(Base):
     )
 
     site_type: Mapped["SiteType | None"] = relationship(back_populates="categories")
-    materials: Mapped[list["Material"]] = relationship(back_populates="category")
     expenses: Mapped[list["Expense"]] = relationship(back_populates="category")
 
     __table_args__ = (

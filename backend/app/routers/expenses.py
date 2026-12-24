@@ -10,7 +10,6 @@ from sqlalchemy.orm import Session
 from app.db.session import get_db
 from app.dependencies import AdminUser
 from app.models import (
-    Contract,
     Expense,
     ExpenseCategory,
     ExpenseItem,
@@ -21,6 +20,7 @@ from app.models import (
 from app.schemas.expenses import (
     AdminExpenseOut,
     ExpenseCreate,
+    ExpenseItemIn,
     ExpenseUpdate,
 )
 from app.schemas.pagination import PaginatedResponse
@@ -100,19 +100,26 @@ def create_expense(
     if category is None or not category.is_active:
         raise HTTPException(status_code=400, detail="Invalid or inactive category")
 
-    # Validate optional contract
-    if payload.contract_id is not None:
-        contract = db.get(Contract, payload.contract_id)
-        if contract is None or contract.site_id != payload.site_id:
-            raise HTTPException(status_code=400, detail="Invalid contract for this site")
+    items_data = payload.items
+    if not items_data:
+        items_data = [ExpenseItemIn()]
+    normalized_items = []
+    for item in items_data:
+        normalized_items.append(
+            type(item)(
+                item_name=item.item_name.strip() or "Other",
+                unit=item.unit or "",
+                quantity=item.quantity or Decimal("1"),
+                unit_price=item.unit_price if item.unit_price is not None else Decimal("0"),
+            )
+        )
 
-    subtotal, total_amount = _calc_totals(payload.items, payload.additional_charges)
+    subtotal, total_amount = _calc_totals(normalized_items, payload.additional_charges)
 
     expense = Expense(
         site_id=payload.site_id,
         supplier_id=payload.supplier_id,
         category_id=payload.category_id,
-        contract_id=payload.contract_id,
         created_by=current_user.id,
         expense_number=_generate_expense_number(),
         supplier_invoice_number=payload.supplier_invoice_number,
@@ -129,11 +136,10 @@ def create_expense(
     db.add(expense)
     db.flush()  # get expense.id before inserting items
 
-    for item in payload.items:
+    for item in normalized_items:
         line_total = item.quantity * item.unit_price
         db.add(ExpenseItem(
             expense_id=expense.id,
-            material_id=item.material_id,
             item_name=item.item_name,
             unit=item.unit,
             quantity=item.quantity,
@@ -157,6 +163,34 @@ def create_expense(
     db.commit()
     db.refresh(expense)
     return _serialize_expense(expense, db)
+
+
+@router.delete("/{expense_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_expense(
+    expense_id: int,
+    current_user: AdminUser,
+    db: Annotated[Session, Depends(get_db)],
+):
+    expense = db.get(Expense, expense_id)
+    if expense is None:
+        raise HTTPException(status_code=404, detail="Expense not found")
+
+    from app.models import Payment
+
+    db.query(Payment).filter(Payment.expense_id == expense_id).delete(
+        synchronize_session=False
+    )
+    audit_service.log(
+        db,
+        actor_user_id=current_user.id,
+        action=audit_service.EXPENSE_UPDATED,
+        entity_type="expense",
+        entity_id=expense.id,
+        description=f"Expense {expense.expense_number} deleted",
+        metadata={"expense_id": expense.id, "expense_number": expense.expense_number},
+    )
+    db.delete(expense)
+    db.commit()
 
 
 @router.get("", response_model=PaginatedResponse[AdminExpenseOut])
@@ -285,12 +319,6 @@ def update_expense(
             raise HTTPException(status_code=400, detail="Invalid or inactive category")
         expense.category_id = payload.category_id
 
-    if payload.contract_id is not None:
-        contract = db.get(Contract, payload.contract_id)
-        if contract is None or contract.site_id != expense.site_id:
-            raise HTTPException(status_code=400, detail="Invalid contract for this site")
-        expense.contract_id = payload.contract_id
-
     for field in (
         "supplier_invoice_number",
         "invoice_date",
@@ -312,15 +340,19 @@ def update_expense(
             db.delete(item)
         db.flush()
 
-        for item in payload.items:
-            line_total = item.quantity * item.unit_price
+        items_data = payload.items or [ExpenseItemIn()]
+        for item in items_data:
+            item_name = item.item_name.strip() or "Other"
+            unit = item.unit or ""
+            quantity = item.quantity or Decimal("1")
+            unit_price = item.unit_price if item.unit_price is not None else Decimal("0")
+            line_total = quantity * unit_price
             db.add(ExpenseItem(
                 expense_id=expense.id,
-                material_id=item.material_id,
-                item_name=item.item_name,
-                unit=item.unit,
-                quantity=item.quantity,
-                unit_price=item.unit_price,
+                item_name=item_name,
+                unit=unit,
+                quantity=quantity,
+                unit_price=unit_price,
                 line_total=line_total,
             ))
         db.flush()

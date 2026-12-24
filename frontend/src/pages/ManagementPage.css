@@ -4,9 +4,22 @@
   gap: var(--space-6);
 }
 .mgmt-stats {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
   gap: var(--space-5);
+}
+
+.mgmt-stats > .stat-card {
+  flex: 1 1 max-content;
+  min-width: 180px;
+}
+
+@media (max-width: 600px) {
+  .dash-stats > .stat-card,
+  .mgmt-stats > .stat-card {
+    flex-basis: 100%;
+  }
 }
 .mgmt-section {
   background: var(--color-surface);

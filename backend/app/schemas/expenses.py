@@ -7,18 +7,10 @@ from pydantic import BaseModel, field_validator
 # ── Shared item schemas ───────────────────────────────────────────────────────
 
 class ExpenseItemIn(BaseModel):
-    item_name: str
-    unit: str
-    quantity: Decimal
-    unit_price: Decimal
-    material_id: int | None = None
-
-    @field_validator("item_name", "unit")
-    @classmethod
-    def not_blank(cls, v: str) -> str:
-        if not v.strip():
-            raise ValueError("must not be blank")
-        return v.strip()
+    item_name: str = ""
+    unit: str = ""
+    quantity: Decimal = Decimal("1")
+    unit_price: Decimal = Decimal("0")
 
     @field_validator("quantity")
     @classmethod
@@ -42,7 +34,6 @@ class ExpenseItemOut(BaseModel):
     quantity: Decimal
     unit_price: Decimal
     line_total: Decimal
-    material_id: int | None
     model_config = {"from_attributes": True}
 
 
@@ -52,7 +43,6 @@ class ExpenseCreate(BaseModel):
     site_id: int
     supplier_id: int
     category_id: int
-    contract_id: int | None = None
     supplier_invoice_number: str | None = None
     invoice_date: date | None = None
     notes: str | None = None
@@ -60,7 +50,7 @@ class ExpenseCreate(BaseModel):
     recipient_address: str | None = None
     recipient_gstin: str | None = None
     additional_charges: Decimal = Decimal("0.00")
-    items: list[ExpenseItemIn]
+    items: list[ExpenseItemIn] = []
 
     @field_validator("additional_charges")
     @classmethod
@@ -69,18 +59,9 @@ class ExpenseCreate(BaseModel):
             raise ValueError("additional_charges must be non-negative")
         return v
 
-    @field_validator("items")
-    @classmethod
-    def at_least_one(cls, v: list) -> list:
-        if not v:
-            raise ValueError("at least one line item is required")
-        return v
-
-
 class ExpenseUpdate(BaseModel):
     supplier_id: int | None = None
     category_id: int | None = None
-    contract_id: int | None = None
     supplier_invoice_number: str | None = None
     invoice_date: date | None = None
     notes: str | None = None
@@ -98,18 +79,6 @@ class ExpenseUpdate(BaseModel):
         return v
 
 
-# ── Attachment ────────────────────────────────────────────────────────────────
-
-class AttachmentOut(BaseModel):
-    id: int
-    expense_id: int
-    original_filename: str
-    mime_type: str | None
-    file_size_bytes: int | None
-    uploaded_at: datetime
-    model_config = {"from_attributes": True}
-
-
 # ── Role-split expense response schemas ───────────────────────────────────────
 
 class _ExpenseBase(BaseModel):
@@ -119,7 +88,6 @@ class _ExpenseBase(BaseModel):
     site_id: int
     supplier_id: int
     category_id: int
-    contract_id: int | None
     created_by: int
     supplier_invoice_number: str | None
     invoice_date: date | None
@@ -132,7 +100,6 @@ class _ExpenseBase(BaseModel):
     updated_at: datetime
     submitted_at: datetime | None
     items: list[ExpenseItemOut] = []
-    attachments: list[AttachmentOut] = []
     model_config = {"from_attributes": True}
 
 
@@ -162,18 +129,6 @@ ExpenseOut = OperatorExpenseOut
 
 
 # ── Approval schemas ──────────────────────────────────────────────────────────
-
-class ApprovalEventOut(BaseModel):
-    id: int
-    expense_id: int
-    admin_id: int
-    decision: str
-    reason: str | None
-    payment_mode: str | None
-    payment_amount: Decimal | None
-    created_at: datetime
-    model_config = {"from_attributes": True}
-
 
 class ApproveRequest(BaseModel):
     """

@@ -85,7 +85,7 @@ export function SuppliersPage() {
     <div className='mgmt-page'>
       <PageHeader
         title='Suppliers'
-        subtitle='Manage supplier master data'
+        subtitle='Manage supplier data'
         actions={<Button onClick={() => { setModal({ open: true, mode: 'create' }); setActionError(null); }}>+ Add Supplier</Button>}
       />
       {(error || actionError) && <ErrorBanner message={error ?? actionError ?? ''} onRetry={reload} />}
@@ -99,11 +99,6 @@ export function SuppliersPage() {
           compact
           search={search}
           searchPlaceholder='Search suppliers...'
-          selects={[{ key: 'status', label: 'Status', value: status, options: [
-            { value: '', label: 'All statuses' },
-            { value: 'active', label: 'Active' },
-            { value: 'inactive', label: 'Inactive' },
-          ] }]}
           onSearchChange={(value) => { setSearch(value); setPage(1); }}
           onSelectChange={(_, value) => { setStatus(value); setPage(1); }}
           onClear={() => { setSearch(''); setStatus(''); setPage(1); }}

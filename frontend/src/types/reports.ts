@@ -9,11 +9,27 @@ export type ReportType =
   | 'outstanding_payments'
   | 'custom';
 
-export interface ReportResponse {
-  report_type: ReportType;
+export type V2ReportType =
+  | 'expense_wise'
+  | 'site_wise'
+  | 'site_detail'
+  | 'supplier_wise'
+  | 'general_financial'
+  | 'payment_history_v2';
+
+export interface V2ReportResponse {
+  summary: Record<string, unknown>;
+  rows: Array<Record<string, unknown>>;
+  grand_total?: Record<string, unknown>;
+  totals?: Record<string, unknown>;
+  // site_detail specific
+  site_info?: Record<string, unknown>;
+  financial_summary?: Record<string, unknown>;
+  expenses?: Array<Record<string, unknown>>;
+  payments?: Array<Record<string, unknown>>;
+  expense_grand_total?: Record<string, unknown>;
+  payment_grand_total?: Record<string, unknown>;
   generated_at: string;
-  filters_applied: Record<string, string | number>;
-  row_count: number;
-  data: Array<Record<string, unknown>>;
+  prepared_by: string;
 }
 

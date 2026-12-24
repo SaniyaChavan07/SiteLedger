@@ -52,15 +52,11 @@ def create_supplier(
     admin: AdminUser,
     db: Annotated[Session, Depends(get_db)],
 ):
-    # Case-insensitive duplicate check
-    normalized_name = " ".join(payload.name.split()).casefold()
-    existing = next(
-        (
-            supplier for supplier in db.query(Supplier).all()
-            if " ".join(supplier.name.split()).casefold() == normalized_name
-        ),
-        None,
-    )
+    # Case-insensitive duplicate check via a single indexed DB query
+    normalized_name = " ".join(payload.name.split())
+    existing = db.query(Supplier).filter(
+        func.lower(Supplier.name) == normalized_name.lower()
+    ).first()
     if existing:
         raise HTTPException(
             status_code=409,
@@ -68,10 +64,10 @@ def create_supplier(
         )
 
     data = payload.model_dump()
-    data["name"] = " ".join(payload.name.split())
+    data["name"] = normalized_name
     supplier = Supplier(**data)
     db.add(supplier)
-    db.flush()  # get supplier.id before audit
+    db.flush()
     audit_service.log(
         db,
         actor_user_id=admin.id,
@@ -96,13 +92,11 @@ def list_suppliers(
     is_active: bool | None = Query(None, description="Filter by is_active"),
 ):
     """
-    Paginated supplier list. Any authenticated user can read; only Admin can create/update.
+    Paginated supplier list. Any authenticated user can read.
     Filters: search (name ilike), is_active.
     Sort allowlist: name, created_at, id.
     """
-    _ = _current_user
     stmt = select(Supplier)
-
     conditions = []
     if search is not None:
         conditions.append(Supplier.name.ilike(f"%{search}%"))
@@ -127,13 +121,16 @@ def delete_supplier(
     _admin: AdminUser,
     db: Annotated[Session, Depends(get_db)],
 ):
-    _ = _admin
     supplier = db.get(Supplier, supplier_id)
     if supplier is None:
         raise HTTPException(status_code=404, detail="Supplier not found")
 
     from app.models import Expense as _Expense
-    expense_count = db.query(func.count(_Expense.id)).filter(_Expense.supplier_id == supplier_id).scalar() or 0
+    expense_count = (
+        db.query(func.count(_Expense.id))
+        .filter(_Expense.supplier_id == supplier_id)
+        .scalar() or 0
+    )
     if expense_count > 0:
         raise HTTPException(
             status_code=409,
@@ -148,25 +145,24 @@ def delete_supplier(
 def update_supplier(
     supplier_id: int,
     payload: SupplierUpdate,
-    _admin: AdminUser,
+    admin: AdminUser,
     db: Annotated[Session, Depends(get_db)],
 ):
-    _ = _admin
     supplier = db.get(Supplier, supplier_id)
     if supplier is None:
         raise HTTPException(status_code=404, detail="Supplier not found")
 
-    changed_fields = list(payload.model_dump(exclude_unset=True).keys())
-    for field, value in payload.model_dump(exclude_unset=True).items():
+    updates = payload.model_dump(exclude_unset=True)
+    for field, value in updates.items():
         setattr(supplier, field, value)
 
     audit_service.log(
         db,
-        actor_user_id=_admin.id,
+        actor_user_id=admin.id,
         action=audit_service.SUPPLIER_UPDATED,
         entity_type="supplier",
         entity_id=supplier.id,
-        description=f"Supplier '{supplier.name}' updated (fields: {', '.join(changed_fields) or 'none'})",
+        description=f"Supplier '{supplier.name}' updated (fields: {', '.join(updates) or 'none'})",
         metadata={"id": supplier.id, "name": supplier.name},
     )
     db.commit()
@@ -180,13 +176,16 @@ def delete_category(
     _admin: AdminUser,
     db: Annotated[Session, Depends(get_db)],
 ):
-    _ = _admin
     category = db.get(ExpenseCategory, category_id)
     if category is None:
         raise HTTPException(status_code=404, detail="Category not found")
 
     from app.models import Expense as _Expense
-    expense_count = db.query(func.count(_Expense.id)).filter(_Expense.category_id == category_id).scalar() or 0
+    expense_count = (
+        db.query(func.count(_Expense.id))
+        .filter(_Expense.category_id == category_id)
+        .scalar() or 0
+    )
     if expense_count > 0:
         raise HTTPException(
             status_code=409,
@@ -204,7 +203,6 @@ def update_category(
     _admin: AdminUser,
     db: Annotated[Session, Depends(get_db)],
 ):
-    _ = _admin
     category = db.get(ExpenseCategory, category_id)
     if category is None:
         raise HTTPException(status_code=404, detail="Category not found")
@@ -212,7 +210,10 @@ def update_category(
     if payload.site_type_id is not None:
         site_type = db.get(SiteType, payload.site_type_id)
         if site_type is None or not site_type.is_active:
-            raise HTTPException(status_code=400, detail=f"Invalid or inactive site type id: {payload.site_type_id}")
+            raise HTTPException(
+                status_code=400,
+                detail=f"Invalid or inactive site type id: {payload.site_type_id}",
+            )
 
     try:
         category.name = payload.name.strip()
@@ -224,7 +225,10 @@ def update_category(
         return category
     except IntegrityError:
         db.rollback()
-        raise HTTPException(status_code=409, detail="A category with this name already exists for the given site type")
+        raise HTTPException(
+            status_code=409,
+            detail="A category with this name already exists for the given site type",
+        )
 
 
 @router.post(
@@ -234,11 +238,9 @@ def update_category(
 )
 def create_category(
     payload: CategoryCreate,
-    _admin: AdminUser,
+    admin: AdminUser,
     db: Annotated[Session, Depends(get_db)],
 ):
-    _ = _admin
-    # Validate site_type_id if provided
     if payload.site_type_id is not None:
         site_type = db.get(SiteType, payload.site_type_id)
         if site_type is None or not site_type.is_active:
@@ -250,10 +252,10 @@ def create_category(
     try:
         category = ExpenseCategory(**payload.model_dump())
         db.add(category)
-        db.flush()  # get category.id before audit
+        db.flush()
         audit_service.log(
             db,
-            actor_user_id=_admin.id,
+            actor_user_id=admin.id,
             action=audit_service.CATEGORY_CREATED,
             entity_type="expense_category",
             entity_id=category.id,
@@ -285,9 +287,7 @@ def list_categories(
     Filters: search (name ilike), is_active.
     Sort allowlist: name, created_at, id.
     """
-    _ = _current_user
     stmt = select(ExpenseCategory)
-
     conditions = []
     if search is not None:
         conditions.append(ExpenseCategory.name.ilike(f"%{search}%"))

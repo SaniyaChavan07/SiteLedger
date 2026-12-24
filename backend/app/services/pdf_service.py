@@ -1,15 +1,17 @@
-"""
+﻿"""
 PDF generation for Expense Invoices and Payment Receipts.
 """
 
 from decimal import Decimal
 from io import BytesIO
 from pathlib import Path
-
 from reportlab.lib import colors
+from reportlab.lib.fonts import addMapping
 from reportlab.lib.pagesizes import A4
 from reportlab.lib.styles import ParagraphStyle, getSampleStyleSheet
 from reportlab.lib.units import mm
+from reportlab.pdfbase import pdfmetrics
+from reportlab.pdfbase.ttfonts import TTFont
 from reportlab.platypus import (
     Image,
     Paragraph,
@@ -33,9 +35,36 @@ HEADER_BLUE = colors.HexColor("#c5dced")
 ROW_LIGHT = colors.HexColor("#eaf2f8")
 BLACK = colors.black
 WHITE = colors.white
+UNICODE_FONT = "NotoSansDevanagari"
+UNICODE_FONT_BOLD = "NotoSansDevanagariBold"
 
 
-# ── Helpers ───────────────────────────────────────────────────────────────────
+def _register_unicode_fonts() -> None:
+    font_dir = Path(__file__).resolve().parents[1] / "fonts"
+    regular = font_dir / "NotoSansDevanagari-Regular.ttf"
+    bold = font_dir / "NotoSansDevanagari-Bold.ttf"
+    if regular.is_file():
+        pdfmetrics.registerFont(TTFont(UNICODE_FONT, str(regular)))
+    if bold.is_file():
+        pdfmetrics.registerFont(TTFont(UNICODE_FONT_BOLD, str(bold)))
+    if regular.is_file() and bold.is_file():
+        pdfmetrics.registerFontFamily(
+            UNICODE_FONT,
+            normal=UNICODE_FONT,
+            bold=UNICODE_FONT_BOLD,
+            italic=UNICODE_FONT,
+            boldItalic=UNICODE_FONT_BOLD,
+        )
+        addMapping(UNICODE_FONT, 0, 0, UNICODE_FONT)
+        addMapping(UNICODE_FONT, 1, 0, UNICODE_FONT_BOLD)
+        addMapping(UNICODE_FONT_BOLD, 0, 0, UNICODE_FONT_BOLD)
+        addMapping(UNICODE_FONT_BOLD, 1, 0, UNICODE_FONT_BOLD)
+
+
+_register_unicode_fonts()
+
+
+# â”€â”€ Helpers â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 def _money(value) -> str:
     v = Decimal(str(value or 0)).quantize(Decimal("0.01"))
@@ -61,16 +90,16 @@ def _quantity(value) -> str:
 
 
 def _timestamp(value=None) -> str:
-    """Normalize database or generation timestamps to a readable UTC value."""
+    """Normalize timestamps to readable India Standard Time."""
     from datetime import datetime, timezone
+    from zoneinfo import ZoneInfo
 
     timestamp = value or datetime.now(timezone.utc)
     if isinstance(timestamp, datetime):
         if timestamp.tzinfo is None:
             timestamp = timestamp.replace(tzinfo=timezone.utc)
-        else:
-            timestamp = timestamp.astimezone(timezone.utc)
-        return timestamp.strftime("%d-%b-%Y %H:%M:%S UTC")
+        timestamp = timestamp.astimezone(ZoneInfo("Asia/Kolkata"))
+        return timestamp.strftime("%d-%b-%Y %I:%M:%S %p IST")
     return _text(timestamp)
 
 
@@ -155,12 +184,13 @@ def _document(title: str, story: list) -> bytes:
 def _styles():
     base = getSampleStyleSheet()
     normal = base["Normal"]
+    normal.fontName = UNICODE_FONT
     bold_center = ParagraphStyle(
         "BoldCenter", parent=normal,
-        fontName="Helvetica-Bold", alignment=1,
+        fontName=UNICODE_FONT_BOLD, alignment=2,
     )
-    small = ParagraphStyle("Small", parent=normal, fontSize=8, leading=11)
-    small_bold = ParagraphStyle("SmallBold", parent=normal, fontSize=8, fontName="Helvetica-Bold", leading=11)
+    small = ParagraphStyle("Small", parent=normal, fontSize=8, leading=11, fontName=UNICODE_FONT)
+    small_bold = ParagraphStyle("SmallBold", parent=normal, fontSize=8, fontName=UNICODE_FONT_BOLD, leading=11)
     center = ParagraphStyle("Center", parent=normal, alignment=1)
     return base, bold_center, small, small_bold, center
 
@@ -174,16 +204,20 @@ def _company_header(styles_tuple) -> Table:
         ParagraphStyle("CompanyName", parent=base["Normal"],
                        fontName="Helvetica-Bold", fontSize=14, alignment=1),
     )
+    address_para = Paragraph(
+        _text(BRAND["address"]),
+        ParagraphStyle("CompanyAddress", parent=base["Normal"], fontSize=9, alignment=1),
+    )
     gstin_para = Paragraph(
         f"<b>GSTIN: {_text(BRAND['gstin'])}</b>",
         ParagraphStyle("Gstin", parent=base["Normal"], fontSize=9, alignment=1),
     )
 
     if logo:
-        header_data = [[logo, [name_para, Spacer(1, 4), gstin_para]]]
+        header_data = [[logo, [name_para, Spacer(1, 2), address_para, Spacer(1, 2), gstin_para]]]
         col_widths = [60, CONTENT_W - 60]
     else:
-        header_data = [[[name_para, Spacer(1, 4), gstin_para]]]
+        header_data = [[[name_para, Spacer(1, 2), address_para, Spacer(1, 2), gstin_para]]]
         col_widths = [CONTENT_W]
 
     t = Table(header_data, colWidths=col_widths)
@@ -199,7 +233,6 @@ def _company_header(styles_tuple) -> Table:
     return t
 
 
-# ── Expense Invoice ───────────────────────────────────────────────────────────
 
 def generate_expense_invoice(db: Session, expense_id: int, generated_by_name: str = "") -> bytes:
     expense = db.get(Expense, expense_id)
@@ -264,20 +297,17 @@ def generate_expense_invoice(db: Session, expense_id: int, generated_by_name: st
     story.append(meta_table)
 
     # 4. Line-items table
-    # Columns: Sr.No | Description | Unit | Qty | Rate | Amount
-    # Fixed widths that sum to CONTENT_W
+    # Columns: Sr.No | Description | Qty | Rate | Amount
     c0 = 25
     c2 = 38
-    c3 = 38
-    c4 = 58
-    c5 = 62
-    c1 = CONTENT_W - c0 - c2 - c3 - c4 - c5
-    col_w = [c0, c1, c2, c3, c4, c5]
+    c3 = 58
+    c4 = 62
+    c1 = CONTENT_W - c0 - c2 - c3 - c4
+    col_w = [c0, c1, c2, c3, c4]
 
     header_row = [
         Paragraph("<b>Sr.</b>", small_bold),
         Paragraph("<b>Description</b>", small_bold),
-        Paragraph("<b>Unit</b>", small_bold),
         Paragraph("<b>Qty</b>", small_bold),
         Paragraph("<b>Rate</b>", small_bold),
         Paragraph("<b>Amount</b>", small_bold),
@@ -288,22 +318,22 @@ def generate_expense_invoice(db: Session, expense_id: int, generated_by_name: st
         rows.append([
             str(idx),
             Paragraph(_text(item.item_name), small),
-            Paragraph(_text(item.unit), small),
             Paragraph(_quantity(item.quantity), right_small),
             Paragraph(_money(item.unit_price), right_small),
             Paragraph(_money(item.line_total), right_small),
         ])
 
     if Decimal(str(expense.additional_charges or 0)) > 0:
-        rows.append(["", Paragraph("Additional Charges", small), "", "", "", _money(expense.additional_charges)])
+        rows.append(["", Paragraph("Additional Charges", small), "", "", _money(expense.additional_charges)])
 
     rows.append([
         "", Paragraph("<b>TOTAL</b>", small_bold), "",
-        "", "", Paragraph(f"<b>{_money(expense.total_amount)}</b>", small_bold),
+        "", Paragraph(f"<b>{_money(expense.total_amount)}</b>", small_bold),
     ])
 
     items_table = Table(rows, colWidths=col_w, repeatRows=1, splitByRow=1)
     items_table.setStyle(TableStyle([
+        ("FONTNAME", (0, 0), (-1, -1), UNICODE_FONT),
         ("BACKGROUND", (0, 0), (-1, 0), HEADER_BLUE),
         ("GRID", (0, 0), (-1, -1), 0.5, BLACK),
         ("ALIGN", (0, 0), (0, -1), "CENTER"),
@@ -340,14 +370,14 @@ def generate_expense_invoice(db: Session, expense_id: int, generated_by_name: st
 
     story.append(Spacer(1, 6))
 
-    # 7. Footer — 2 columns matching the reference screenshot:
+    # 7. Footer â€” 2 columns matching the reference screenshot:
     #    Left  col: Bank Details (top) | Terms & Conditions (bottom)
     #    Right col: Certified text + FOR line (top) | Authorised Signatory (bottom)
     #    Below that: Common Seal (left) | Authorised Signatory label (right)
     #
     # We build it as a 2-col x 4-row table:
     #   row0: Bank Details header  | Certified text
-    #   row1: (blank — bank body)  | FOR M/S ... line
+    #   row1: (blank â€” bank body)  | FOR M/S ... line
     #   row2: Terms & Conditions   | (blank)
     #   row3: Common Seal          | Authorised Signatory
 
@@ -409,7 +439,7 @@ def generate_expense_invoice(db: Session, expense_id: int, generated_by_name: st
     return _document(f"Expense Invoice {expense.expense_number}", story)
 
 
-# ── Payment Receipt ───────────────────────────────────────────────────────────
+# â”€â”€ Payment Receipt â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
 def generate_payment_receipt(db: Session, expense_id: int, payment_id: int, generated_by_name: str = "") -> bytes:
     expense = db.get(Expense, expense_id)
@@ -444,7 +474,7 @@ def generate_payment_receipt(db: Session, expense_id: int, payment_id: int, gene
     ]))
     story.append(title_table)
 
-    # Receipt details — removed Reference Number and Previous Paid Amount
+    # Receipt details â€” removed Reference Number and Previous Paid Amount
     half = CONTENT_W / 2
 
     def _cell(label: str, value: str) -> Paragraph:
@@ -478,7 +508,7 @@ def generate_payment_receipt(db: Session, expense_id: int, payment_id: int, gene
         story.append(Spacer(1, 6))
         story.append(Paragraph(f"<b>Notes:</b> {_text(payment.remarks)}", small))
 
-    # Footer — 2-column, 3 rows
+    # Footer â€” 2-column, 3 rows
     story.append(Spacer(1, 10))
     cert_style = ParagraphStyle("FRight",   parent=small,      alignment=2)
     for_style  = ParagraphStyle("ForLine2", parent=small_bold, alignment=2)

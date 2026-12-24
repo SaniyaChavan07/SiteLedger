@@ -3,6 +3,7 @@ import { queryString } from './query';
 import type {
   AdminChartData,
   AdminDashboardData,
+  AdminDashboardPageData,
   RecentExpenseData,
   RecentPaymentData,
   SiteCardData,
@@ -18,6 +19,12 @@ export interface DashboardFilters {
 
 export function fetchAdminDashboard(filters: DashboardFilters = {}): Promise<AdminDashboardData> {
   return apiFetch(`/api/v1/dashboard/admin${queryString(filters)}`);
+}
+
+export function fetchAdminDashboardPage(filters: DashboardFilters = {}): Promise<AdminDashboardPageData> {
+  return apiFetch(`/api/v1/dashboard/admin/consolidated${queryString(filters)}`, {
+    cacheTtlMs: 30_000,
+  });
 }
 
 export function fetchAdminCharts(filters: DashboardFilters = {}): Promise<AdminChartData> {

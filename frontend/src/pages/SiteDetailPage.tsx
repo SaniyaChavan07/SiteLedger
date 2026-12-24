@@ -12,8 +12,10 @@ import {
 } from '../components';
 import type { Column } from '../components';
 import { getSite, getSiteFinancialSummary, listSiteExpenses, deactivateSite, activateSite } from '../api/siteApi';
-import { listPayments, downloadExpenseInvoice, downloadPaymentReceipt, updateExpense } from '../api/expenseApi';
+import { listPayments, downloadExpenseInvoice, downloadPaymentReceipt, updateExpense, deleteExpense } from '../api/expenseApi';
 import { getBudget, createBudget, updateBudget } from '../api/budgetApi';
+import { listSuppliers } from '../api/supplierApi';
+import { listCategories } from '../api/categoryApi';
 import { useSiteTypes } from '../hooks/useSiteTypes';
 import type { SiteOut, SiteFinancialSummaryOut } from '../types/models';
 import type { AdminExpenseOut, PaymentOut } from '../types/expenses';
@@ -103,7 +105,29 @@ export function SiteDetailPage() {
     }
   }, [numericId, expensePage, expensePageSize]);
 
-  useEffect(() => { void loadAll(); }, [loadAll]);
+  useEffect(() => {
+    let active = true;
+
+    Promise.all([
+      getSite(numericId),
+      getSiteFinancialSummary(numericId),
+      listSiteExpenses(numericId, { page: expensePage, page_size: expensePageSize }),
+    ]).then(([siteData, financialData, expenseData]) => {
+      if (!active) return;
+      setSite(siteData);
+      setFinancial(financialData);
+      setExpenseHistory(expenseData);
+      setLoading(false);
+    }).catch((err) => {
+      if (!active) return;
+      setError(err instanceof Error ? err.message : 'Failed to load site');
+      setLoading(false);
+    });
+
+    return () => {
+      active = false;
+    };
+  }, [numericId, expensePage, expensePageSize]);
 
   async function togglePayments(expense: AdminExpenseOut) {
     if (expandedExpenseId === expense.id) {
@@ -179,17 +203,31 @@ export function SiteDetailPage() {
     return expense.payment_status !== 'PAID';
   }
 
-  async function handleSaveExpense(expense: AdminExpenseOut, newItems: { item_name: string; unit: string; quantity: string; unit_price: string }[]) {
+  async function handleSaveExpense(
+    expense: AdminExpenseOut,
+    details: { supplier_id: number; category_id: number; invoice_date: string | null },
+    newItems: { item_name: string; unit: string; quantity: string; unit_price: string }[],
+  ) {
     setEditExpenseError('');
     setSavingExpense(true);
     try {
-      await updateExpense(expense.id, { items: newItems });
+      await updateExpense(expense.id, { ...details, invoice_date: details.invoice_date, items: newItems });
       setEditExpense(null);
       await loadAll();
     } catch (err) {
       setEditExpenseError(err instanceof Error ? err.message : 'Failed to update expense');
     } finally {
       setSavingExpense(false);
+    }
+  }
+
+  async function handleDeleteExpense(expense: AdminExpenseOut) {
+    if (!window.confirm(`Delete expense ${expense.expense_number}? This also removes its payments.`)) return;
+    try {
+      await deleteExpense(expense.id);
+      await loadAll();
+    } catch (err) {
+      setEditExpenseError(err instanceof Error ? err.message : 'Failed to delete expense');
     }
   }
 
@@ -231,6 +269,7 @@ export function SiteDetailPage() {
           <Button size='sm' variant='ghost' onClick={() => void togglePayments(r)}>
             {expandedExpenseId === r.id ? 'Hide' : 'Payments'}
           </Button>
+          <Button size='sm' variant='ghost' onClick={() => void handleDeleteExpense(r)}>Delete</Button>
         </div>
       ),
     },
@@ -525,7 +564,7 @@ export function SiteDetailPage() {
           error={editExpenseError}
           saving={savingExpense}
           onClose={() => { setEditExpense(null); setEditExpenseError(''); }}
-          onSave={(items) => void handleSaveExpense(editExpense, items)}
+          onSave={(details, items) => void handleSaveExpense(editExpense, details, items)}
         />
       )}
 
@@ -570,10 +609,18 @@ interface EditExpenseModalProps {
   error: string;
   saving: boolean;
   onClose: () => void;
-  onSave: (items: EditExpenseItem[]) => void;
+  onSave: (
+    details: { supplier_id: number; category_id: number; invoice_date: string | null },
+    items: EditExpenseItem[],
+  ) => void;
 }
 
 function EditExpenseInlineModal({ expense, error, saving, onClose, onSave }: EditExpenseModalProps) {
+  const [suppliers, setSuppliers] = useState<{ id: number; name: string }[]>([]);
+  const [categories, setCategories] = useState<{ id: number; name: string }[]>([]);
+  const [supplierId, setSupplierId] = useState(String(expense.supplier_id));
+  const [categoryId, setCategoryId] = useState(String(expense.category_id));
+  const [invoiceDate, setInvoiceDate] = useState(expense.invoice_date ?? expense.created_at.slice(0, 10));
   const [items, setItems] = useState<EditExpenseItem[]>(
     expense.items.map((i) => ({
       item_name: i.item_name,
@@ -584,17 +631,23 @@ function EditExpenseInlineModal({ expense, error, saving, onClose, onSave }: Edi
   );
   const [localError, setLocalError] = useState('');
 
+  useEffect(() => {
+    void Promise.all([listSuppliers(), listCategories()])
+      .then(([supplierRows, categoryRows]) => {
+        setSuppliers(supplierRows.map((row) => ({ id: row.id, name: row.name })));
+        setCategories(categoryRows.map((row) => ({ id: row.id, name: row.name })));
+      })
+      .catch(() => setLocalError('Failed to load suppliers and categories'));
+  }, []);
+
   const totalPaid = Number(expense.total_paid);
   const indicativeTotal = items.reduce((sum, item) =>
     sum + (Number(item.quantity) || 0) * (Number(item.unit_price) || 0), 0);
 
   function validate(): boolean {
-    if (items.length === 0) { setLocalError('At least one line item is required'); return false; }
     for (const item of items) {
-      if (!item.item_name.trim()) { setLocalError('Item name is required for all rows'); return false; }
-      if (!item.unit.trim()) { setLocalError('Unit is required for all rows'); return false; }
-      if (!item.quantity || Number(item.quantity) <= 0) { setLocalError('Quantity must be greater than zero'); return false; }
-      if (!item.unit_price || Number(item.unit_price) < 0) { setLocalError('Rate cannot be negative'); return false; }
+      if (item.quantity && Number(item.quantity) <= 0) { setLocalError('Quantity must be greater than zero'); return false; }
+      if (item.unit_price && Number(item.unit_price) < 0) { setLocalError('Rate cannot be negative'); return false; }
     }
     if (indicativeTotal < totalPaid) {
       setLocalError(`Total (${formatINR(indicativeTotal)}) cannot be less than already paid (${formatINR(totalPaid)})`);
@@ -612,6 +665,15 @@ function EditExpenseInlineModal({ expense, error, saving, onClose, onSave }: Edi
     <div className='sites-dialog-overlay'>
       <div className='sites-dialog' style={{ maxWidth: 700, width: '95vw' }}>
         <h3>Edit Expense — {expense.expense_number}</h3>
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 'var(--space-3)', marginBottom: 'var(--space-3)' }}>
+          <select className='form-input' value={supplierId} onChange={(e) => setSupplierId(e.target.value)}>
+            {suppliers.map((supplier) => <option key={supplier.id} value={supplier.id}>{supplier.name}</option>)}
+          </select>
+          <select className='form-input' value={categoryId} onChange={(e) => setCategoryId(e.target.value)}>
+            {categories.map((category) => <option key={category.id} value={category.id}>{category.name}</option>)}
+          </select>
+          <input type='date' className='form-input' value={invoiceDate} onChange={(e) => setInvoiceDate(e.target.value)} />
+        </div>
         {expense.payment_status === 'PARTIALLY_PAID' && (
           <p style={{ color: 'var(--color-returned)', fontSize: 'var(--text-sm)', background: 'var(--color-returned-bg)', padding: 'var(--space-2) var(--space-3)', borderRadius: 'var(--radius-sm)' }}>
             Partially paid: {formatINR(expense.total_paid)} already recorded. Total cannot be reduced below this amount.
@@ -630,7 +692,7 @@ function EditExpenseInlineModal({ expense, error, saving, onClose, onSave }: Edi
               <Button variant='ghost' size='sm' onClick={() => setItems(items.filter((_, i) => i !== index))}>✕</Button>
             </div>
           ))}
-          <Button variant='secondary' size='sm' onClick={() => setItems([...items, { item_name: '', unit: '', quantity: '', unit_price: '' }])}>
+          <Button variant='secondary' size='sm' onClick={() => setItems((current) => [...current, { item_name: '', unit: '', quantity: '1', unit_price: '0' }])}>
             + Add Line Item
           </Button>
         </div>
@@ -640,7 +702,19 @@ function EditExpenseInlineModal({ expense, error, saving, onClose, onSave }: Edi
         </div>
         <div className='sites-dialog__actions'>
           <Button variant='ghost' onClick={onClose} disabled={saving}>Cancel</Button>
-          <Button variant='primary' onClick={() => { if (validate()) onSave(items); }} disabled={saving}>
+          <Button variant='primary' onClick={() => {
+            if (validate()) onSave({
+              supplier_id: Number(supplierId),
+              category_id: Number(categoryId),
+              invoice_date: invoiceDate || null,
+            }, items.map((item) => ({
+              ...item,
+              item_name: item.item_name.trim() || 'Other',
+              unit: item.unit || '',
+              quantity: item.quantity || '1',
+              unit_price: item.unit_price || '0',
+            })));
+          }} disabled={saving}>
             {saving ? 'Saving...' : 'Save Changes'}
           </Button>
         </div>

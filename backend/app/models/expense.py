@@ -19,9 +19,6 @@ from sqlalchemy.orm import Mapped, mapped_column, relationship
 from app.db.session import Base
 
 if TYPE_CHECKING:
-    from app.models.attachment import Attachment
-    from app.models.contract import Contract
-    from app.models.expense_approval_event import ExpenseApprovalEvent
     from app.models.expense_category import ExpenseCategory
     from app.models.expense_item import ExpenseItem
     from app.models.payment import Payment
@@ -69,11 +66,6 @@ class Expense(Base):
     category_id: Mapped[int] = mapped_column(
         ForeignKey("expense_categories.id", ondelete="RESTRICT"),
         nullable=False,
-        index=True,
-    )
-    contract_id: Mapped[int | None] = mapped_column(
-        ForeignKey("contracts.id", ondelete="SET NULL"),
-        nullable=True,
         index=True,
     )
     created_by: Mapped[int] = mapped_column(
@@ -130,7 +122,6 @@ class Expense(Base):
     site: Mapped["Site"] = relationship(back_populates="expenses")
     supplier: Mapped["Supplier"] = relationship(back_populates="expenses")
     category: Mapped["ExpenseCategory"] = relationship(back_populates="expenses")
-    contract: Mapped["Contract | None"] = relationship(back_populates="expenses")
     created_by_user: Mapped["User"] = relationship(
         back_populates="created_expenses",
         foreign_keys=[created_by],
@@ -139,15 +130,7 @@ class Expense(Base):
         back_populates="expense",
         cascade="all, delete-orphan",
     )
-    approval_events: Mapped[list["ExpenseApprovalEvent"]] = relationship(
-        back_populates="expense",
-        order_by="ExpenseApprovalEvent.created_at",
-    )
     payments: Mapped[list["Payment"]] = relationship(back_populates="expense")
-    attachments: Mapped[list["Attachment"]] = relationship(
-        back_populates="expense",
-        cascade="all, delete-orphan",
-    )
 
     __table_args__ = (
         CheckConstraint("subtotal >= 0", name="ck_expenses_subtotal_non_negative"),

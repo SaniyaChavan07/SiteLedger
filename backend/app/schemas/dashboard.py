@@ -2,7 +2,6 @@
 Dashboard-specific output schemas.
 
 All monetary values use Decimal — never float.
-Operator schemas contain ZERO monetary / payment fields by design.
 """
 
 from datetime import date, datetime
@@ -10,8 +9,10 @@ from decimal import Decimal
 
 from pydantic import BaseModel
 
+from app.schemas.expenses import AdminDashboardOut
 
-# ── Data-point schemas ────────────────────────────────────────────────────────
+
+# ── Chart data-point schemas ──────────────────────────────────────────────────
 
 class CategoryDataPoint(BaseModel):
     category_id: int
@@ -21,7 +22,7 @@ class CategoryDataPoint(BaseModel):
 
 
 class MonthlyDataPoint(BaseModel):
-    month: str          # "YYYY-MM"
+    month: str  # "YYYY-MM"
     total_amount: Decimal
     count: int
 
@@ -46,15 +47,13 @@ class StatusDataPoint(BaseModel):
     total_amount: Decimal
 
 
-# ── Aggregate summary ─────────────────────────────────────────────────────────
-
 class PaymentSummary(BaseModel):
     total_approved: Decimal
     total_paid: Decimal
     total_outstanding: Decimal
 
 
-# ── Top-level charts response ─────────────────────────────────────────────────
+# ── Top-level chart response ──────────────────────────────────────────────────
 
 class AdminChartsOut(BaseModel):
     expenses_by_category: list[CategoryDataPoint]
@@ -65,6 +64,8 @@ class AdminChartsOut(BaseModel):
     approval_distribution: list[StatusDataPoint]
     monthly_payment_trends: list[MonthlyDataPoint]
 
+
+# ── Dashboard page composite schemas ─────────────────────────────────────────
 
 class SiteCardOut(BaseModel):
     site_id: int
@@ -115,50 +116,9 @@ class RecentPaymentOut(BaseModel):
     supplier_name: str
 
 
-# ── Operator chart data-points (counts only — NO money fields) ────────────────
-
-class OperatorStatusPoint(BaseModel):
-    """Expense count broken down by approval status."""
-    status: str
-    count: int
-
-
-class OperatorActivityPoint(BaseModel):
-    """Monthly expense submission count."""
-    month: str   # "YYYY-MM"
-    count: int
-
-
-class OperatorSitePoint(BaseModel):
-    """Expense count per assigned site."""
-    site_id: int
-    site_name: str
-    count: int
-
-
-class OperatorCategoryPoint(BaseModel):
-    """Expense count per category."""
-    category_id: int
-    category_name: str
-    count: int
-
-
-class OperatorTrendPoint(BaseModel):
-    """Monthly submitted vs approved counts."""
-    month: str   # "YYYY-MM"
-    submitted_count: int
-    approved_count: int
-
-
-class OperatorChartsOut(BaseModel):
-    """
-    Chart data for the authenticated operator.
-
-    CRITICAL: contains ZERO amount / total_amount / paid /
-    outstanding / payment fields.  Counts only.
-    """
-    expenses_by_status: list[OperatorStatusPoint]
-    expense_activity_over_time: list[OperatorActivityPoint]   # last 12 months by created_at
-    expenses_by_site: list[OperatorSitePoint]                 # only operator's assigned sites
-    category_distribution: list[OperatorCategoryPoint]
-    submission_approval_trend: list[OperatorTrendPoint]       # last 12 months
+class AdminDashboardPageOut(BaseModel):
+    """Consolidated payload for the administrator dashboard page."""
+    overview: AdminDashboardOut
+    site_cards: list[SiteCardOut]
+    recent_expenses: list[RecentExpenseOut]
+    recent_payments: list[RecentPaymentOut]

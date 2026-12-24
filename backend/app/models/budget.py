@@ -15,7 +15,7 @@ class Budget(Base):
     """
     Approved-cost budget for a site.
 
-    Kept strictly separate from Contract.contract_value.
+    Kept independent of other financial records.
     One budget record per site (enforced by unique constraint).
     Admin can update the budget amount; history is not tracked at MVP.
     """
