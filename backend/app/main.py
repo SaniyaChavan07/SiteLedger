@@ -1,8 +1,10 @@
-﻿import logging
+import logging
 import time
+from pathlib import Path
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import FileResponse
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
@@ -36,7 +38,7 @@ app.add_middleware(
     max_age=86400,
 )
 
-
+# ── API routers — registered first so they always take priority ───────────────
 app.include_router(auth.router)
 app.include_router(sites.router)
 app.include_router(site_types.router)
@@ -85,7 +87,7 @@ def _record_activity(
                 )[:1000],
                 metadata_json={
                     "duration_ms": duration_ms,
-                    **({"error_type": error_type} if error_type else {}),
+                    **({("error_type"): error_type} if error_type else {}),
                 },
             )
         )
@@ -136,6 +138,8 @@ async def record_application_activity(request: Request, call_next):
     return response
 
 
+# ── Health endpoints ──────────────────────────────────────────────────────────
+
 @app.get("/health", tags=["Health"])
 def health_check() -> dict:
     return {
@@ -149,14 +153,21 @@ def health_check() -> dict:
 def database_health(db: Session = Depends(get_db)):
     try:
         db.execute(text("SELECT 1"))
-
-        return {
-            "status": "ok",
-            "database": "connected",
-        }
-
+        return {"status": "ok", "database": "connected"}
     except SQLAlchemyError:
-        raise HTTPException(
-            status_code=503,
-            detail="Database connection unavailable",
-        )
+        raise HTTPException(status_code=503, detail="Database connection unavailable")
+
+
+# ── Production: serve React build — MUST be last so API routes win ────────────
+if settings.app_env == "production":
+    _DIST = Path(__file__).resolve().parents[2] / "frontend" / "dist"
+    if _DIST.is_dir():
+        # Serve any real file that exists in dist/ (assets, favicon, etc.).
+        # If the path doesn't exist as a file, return index.html so React
+        # Router handles the route (fixes 404 on browser refresh).
+        @app.get("/{full_path:path}", include_in_schema=False)
+        async def _spa(full_path: str):
+            candidate = _DIST / full_path
+            if candidate.is_file():
+                return FileResponse(str(candidate))
+            return FileResponse(str(_DIST / "index.html"))

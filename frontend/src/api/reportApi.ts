@@ -1,10 +1,12 @@
 import { apiFetch, getToken } from './apiClient';
 import { queryString } from './query';
-import type { ReportResponse, ReportType, V2ReportResponse, V2ReportType } from '../types/reports';
+import type { ReportType, V2ReportResponse, V2ReportType } from '../types/reports';
+
+type ReportResponse = Record<string, unknown>;
 
 export type ReportFilters = Record<string, string | number | undefined>;
 
-export function fetchReport(type: ReportType, filters: ReportFilters): Promise<ReportResponse> {
+export function fetchReport(type: ReportType, filters: ReportFilters): Promise<ReportResponse> { // eslint-disable-line @typescript-eslint/no-explicit-any
   return apiFetch(`/api/v1/reports/${type}${queryString(filters)}`);
 }
 

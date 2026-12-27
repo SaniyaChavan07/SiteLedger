@@ -352,11 +352,6 @@ const SITE_INFO_LABELS: Record<string, string> = {
   expected_completion_date: 'Expected Completion', description: 'Description',
 };
 
-const SITE_FINANCIAL_MONEY = new Set([
-  'budget', 'total_expenses', 'total_paid', 'outstanding',
-  'remaining_budget', 'over_budget_amount',
-]);
-
 const EXPENSE_COLS = ['sr_no', 'exp_id', 'exp_date', 'paid_to', 'category', 'total_expense', 'paid_expense', 'outstanding_amount'];
 const PAYMENT_COLS = ['sr_no', 'payment_id', 'payment_date', 'expense_id', 'payment_method', 'payment_amount'];
 

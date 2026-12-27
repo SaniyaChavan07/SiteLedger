@@ -1,93 +1,88 @@
-# ─────────────────────────────────────────────
-# Secrets — never commit real environment files
-# ─────────────────────────────────────────────
+# ─────────────────────────────────────────────────────────────────────────────
+# SECRETS — never commit real environment files
+# ─────────────────────────────────────────────────────────────────────────────
 .env
 .env.local
 .env.*.local
 
-# .env.example files must stay tracked
+# .env.example files must stay tracked (they are templates with no real values)
 !.env.example
 !**/.env.example
 
-# ─────────────────────────────────────────────
-# Python
-# ─────────────────────────────────────────────
-
-# Virtual environments
-venv/
+# ─────────────────────────────────────────────────────────────────────────────
+# PYTHON
+# ─────────────────────────────────────────────────────────────────────────────
 .venv/
+venv/
 env/
-.env/
 ENV/
-
-# Byte-compiled / cache
 __pycache__/
 *.py[cod]
 *.pyo
 *.pyd
-.Python
-
-# Distribution / packaging
 *.egg-info/
-dist/
-build/
 *.egg
 *.whl
+.Python
 MANIFEST
-
-# Test and coverage artifacts
 .pytest_cache/
 .coverage
 htmlcov/
 .tox/
-*.log
-.kiro
-Docs
-
-# mypy / type checkers
 .mypy_cache/
 .dmypy.json
 dmypy.json
+.hypothesis/
 
-# ─────────────────────────────────────────────
-# Node / Frontend
-# ─────────────────────────────────────────────
+# ─────────────────────────────────────────────────────────────────────────────
+# LOGS
+# ─────────────────────────────────────────────────────────────────────────────
+*.log
+logs/
 
+# ─────────────────────────────────────────────────────────────────────────────
+# NODE / FRONTEND
+# ─────────────────────────────────────────────────────────────────────────────
 node_modules/
-
-# Vite / React build output
 frontend/dist/
 frontend/build/
 frontend/.vite/
-
-# TypeScript build info
 *.tsbuildinfo
 
-# ─────────────────────────────────────────────
-# Private uploaded documents
-# ─────────────────────────────────────────────
+# ─────────────────────────────────────────────────────────────────────────────
+# UPLOADED BUSINESS DOCUMENTS — private supplier invoices
+# ─────────────────────────────────────────────────────────────────────────────
+backend/uploads/*
+!backend/uploads/.gitkeep
 
-# Supplier invoices and bill attachments
-siteledger-backend/uploads/*
-
-# Keep the uploads folder itself tracked
-!siteledger-backend/uploads/.gitkeep
-
-# ─────────────────────────────────────────────
-# Local database files
-# ─────────────────────────────────────────────
-
+# ─────────────────────────────────────────────────────────────────────────────
+# DATABASE FILES
+# ─────────────────────────────────────────────────────────────────────────────
 *.db
 *.sqlite
 *.sqlite3
+*.dump
 
-# ─────────────────────────────────────────────
-# IDEs and editors
-# ─────────────────────────────────────────────
-
+# ─────────────────────────────────────────────────────────────────────────────
+# IDEs AND EDITORS
+# ─────────────────────────────────────────────────────────────────────────────
 .vscode/
 .idea/
 *.swp
 *.swo
 .DS_Store
 Thumbs.db
+
+# ─────────────────────────────────────────────────────────────────────────────
+# KIRO / INTERNAL TOOLS
+# ─────────────────────────────────────────────────────────────────────────────
+.kiro/
+Docs/
+tools/
+
+# ─────────────────────────────────────────────────────────────────────────────
+# DEPLOYMENT ARTIFACTS — generated during install, not source code
+# ─────────────────────────────────────────────────────────────────────────────
+backend/package.json
+backend/package-lock.json
+backend/render.yaml
