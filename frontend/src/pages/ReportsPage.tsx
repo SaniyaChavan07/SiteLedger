@@ -353,7 +353,7 @@ const SITE_INFO_LABELS: Record<string, string> = {
 };
 
 const EXPENSE_COLS = ['sr_no', 'exp_id', 'exp_date', 'paid_to', 'category', 'total_expense', 'paid_expense', 'outstanding_amount'];
-const PAYMENT_COLS = ['sr_no', 'payment_id', 'payment_date', 'expense_id', 'payment_method', 'payment_amount'];
+const PAYMENT_COLS = ['sr_no', 'payment_id', 'payment_date', 'expense_id', 'site_name', 'supplier_name', 'payment_method', 'payment_amount'];
 
 function SiteDetailSections({ report }: { report: V2ReportResponse }) {
   const info = report.site_info as Record<string, unknown> | undefined;
